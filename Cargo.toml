@@ -1,0 +1,35 @@
+[workspace]
+members = [
+    "cosmic-reader-layout",
+    "cosmic-reader-widgets",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+
+[workspace.dependencies]
+assert4rs = "0.3.1"
+base64 = "0.23.1"
+cosmic-golden = { git = "https://github.com/peterpaul/cosmic-golden-test.git", tag = "0.7.0" }
+cosmic-text = { git = "https://github.com/pop-os/cosmic-text.git", tag = "0.19.0" }
+futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
+html5ever = "0.40.1"
+image = { version = "0.25", default-features = false }
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git" }
+quick-xml = "0.42.0"
+regex = { version = "1.13.2", default-features = false }
+rstest = "0.27.0"
+
+[patch.crates-io]
+# iced_graphics/iced_tiny_skia/cryoglyph pull cosmic-text 0.19.0 from crates.io,
+# while cosmic-text above is the pop-os git fork also at 0.19.0. Patching unifies
+# every consumer onto the single git source, which flatpak-cargo-generator needs
+# for offline vendoring. Pinned to the tag: the fork's later commits change the
+# Buffer::layout signature.
+cosmic-text = { git = "https://github.com/pop-os/cosmic-text.git", tag = "0.19.0" }
+
+[profile.release]
+lto = true
