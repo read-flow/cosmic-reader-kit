@@ -5,6 +5,10 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `cosmic-text` 0.19.0 is taken from crates.io instead of the pop-os git tag. The source is identical.
+
 ## [0.1.2] - 2026-12-19
 
 ### Changed
