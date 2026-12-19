@@ -11,11 +11,18 @@ All notable changes to this repository are documented here. Format follows
 
 ### Fixed
 
+## [0.1.1] - 2026-12-19
+
+### Changed
+
+- Clippy autofixes and rustfmt. No behaviour change.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
 
 - `cosmic-reader-layout` and `cosmic-reader-widgets`, split out of the Read Flow repository.
 
-[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.1
 [0.1.0]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.0
