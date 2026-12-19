@@ -2868,6 +2868,25 @@ mod tests {
     }
 
     #[test]
+    fn epub_large_unlinked_inline_image_is_split_out_as_a_block_image() {
+        let (blocks, _) = parse_epub_body(
+            r#"<p>Before <img src="big.svg" alt="big"/> after</p>"#,
+            LARGE_INLINE_IMAGE_HEIGHT + 1,
+        );
+        assert!(
+            matches!(
+                blocks.as_slice(),
+                [
+                    ContentBlock::Paragraph { .. },
+                    ContentBlock::Svg { .. },
+                    ContentBlock::Paragraph { .. },
+                ]
+            ),
+            "{blocks:?}"
+        );
+    }
+
+    #[test]
     fn markdown_large_inline_images_stay_inline() {
         let svg = r#"<svg width="500" height="500"/>"#;
         let blocks = parse_html_with_image_resolver(
