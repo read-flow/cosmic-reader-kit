@@ -5,6 +5,8 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-19
+
 ### Changed
 
 - `cosmic-text` 0.19.0 is taken from crates.io instead of the pop-os git tag. The source is identical.
@@ -27,7 +29,8 @@ All notable changes to this repository are documented here. Format follows
 
 - `cosmic-reader-layout` and `cosmic-reader-widgets`, split out of the Read Flow repository.
 
-[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.3
 [0.1.2]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.2
 [0.1.1]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.1
 [0.1.0]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.0
