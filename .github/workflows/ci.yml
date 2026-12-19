@@ -13,7 +13,7 @@ jobs:
     name: rustfmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install nightly rustfmt
         run: rustup toolchain install nightly --component rustfmt
       - name: Check formatting
@@ -23,7 +23,7 @@ jobs:
     name: clippy & tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install latest stable Rust
         run: rustup update stable --no-self-update
       - name: Install clippy
@@ -50,7 +50,7 @@ jobs:
           done
       - name: Upload golden test failures
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: golden-failures
           path: |
