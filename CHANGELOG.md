@@ -5,6 +5,10 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Preformatted (code) blocks now honour their `style.font_size_em`, matching paragraph behaviour. Previously the em multiplier was ignored, so a `pre` with `font-size: 0.85em` in its stylesheet rendered at the full body size.
+
 ## [0.1.3] - 2026-12-19
 
 ### Changed

@@ -606,12 +606,17 @@ impl<'a> RenderContext<'a> {
                     size,
                 )
             }
-            ContentBlock::Preformatted { text, spans, .. } => code_block(
-                paragraph_spans(text, spans, cosmic::font::mono().family, font_size),
-                font_size,
-                Some(text.clone()),
-                (self.copy_code_label)(),
-            ),
+            ContentBlock::Preformatted {
+                text, spans, style, ..
+            } => {
+                let size = paragraph_font_size(style, font_size);
+                code_block(
+                    paragraph_spans(text, spans, cosmic::font::mono().family, size),
+                    size,
+                    Some(text.clone()),
+                    (self.copy_code_label)(),
+                )
+            }
             ContentBlock::BlockQuote { .. }
             | ContentBlock::Footnote { .. }
             | ContentBlock::Figure { .. } => {
@@ -1577,6 +1582,57 @@ mod justification_tests {
             };
             assert_eq!(ctx.paragraph_style(&style).text_align, Some(expected));
         }
+    }
+
+    #[test]
+    fn preformatted_respects_font_size_em() {
+        let handles = Default::default();
+        let ctx = RenderContext {
+            justify_paragraphs: false,
+            font_size: 16.0,
+            copy_code_label: String::new,
+            open_image_label: || "Open image".into(),
+            open_link_label: || "Open link".into(),
+            family: font::Family::SansSerif,
+            max_image_height: 400.0,
+            image_handles: &handles,
+            inline_image_handles: &Default::default(),
+        };
+        let text = "x\n".repeat(20);
+        let spans = vec![TextSpan {
+            origins: Vec::new(),
+            text: text.clone(),
+            image: None,
+            style: InlineStyle {
+                monospaced: true,
+                ..Default::default()
+            },
+            link: None,
+            color: None,
+            font_size_em: None,
+        }];
+        let normal = ContentBlock::Preformatted {
+            text: text.clone(),
+            spans: spans.clone(),
+            style: BlockStyle::default(),
+            language: None,
+        };
+        let scaled = ContentBlock::Preformatted {
+            text,
+            spans,
+            style: BlockStyle {
+                font_size_em: Some(0.5),
+                ..BlockStyle::default()
+            },
+            language: None,
+        };
+        let mut measurer = crate::measure::BlockMeasurer::default();
+        let h_normal = measurer.height(ctx.render_block(&normal, BlockHighlight::None), 300.0);
+        let h_scaled = measurer.height(ctx.render_block(&scaled, BlockHighlight::None), 300.0);
+        assert!(
+            h_scaled < h_normal,
+            "scaled code block ({h_scaled}) should be shorter than normal ({h_normal})"
+        );
     }
 
     #[test]
