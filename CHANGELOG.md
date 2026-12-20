@@ -5,6 +5,8 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-20
+
 ### Fixed
 
 - Preformatted (code) blocks now honour their `style.font_size_em`, matching paragraph behaviour. Previously the em multiplier was ignored, so a `pre` with `font-size: 0.85em` in its stylesheet rendered at the full body size.
@@ -33,7 +35,8 @@ All notable changes to this repository are documented here. Format follows
 
 - `cosmic-reader-layout` and `cosmic-reader-widgets`, split out of the Read Flow repository.
 
-[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.4
 [0.1.3]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.3
 [0.1.2]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.2
 [0.1.1]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.1

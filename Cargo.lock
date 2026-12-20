@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-layout"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "assert4rs",
  "base64 0.23.1",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-widgets"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "cosmic-golden",
  "libcosmic",
