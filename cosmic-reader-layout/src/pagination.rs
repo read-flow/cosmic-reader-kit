@@ -1,7 +1,6 @@
 use cosmic::Element;
 use cosmic::iced::advanced::graphics::text::Paragraph;
 use cosmic::iced::advanced::text::Paragraph as _;
-use cosmic::iced::font;
 
 use crate::BlockStyle;
 use crate::ContentBlock;
@@ -11,6 +10,8 @@ use crate::TextSpan;
 use crate::measure::BlockMeasurer;
 use crate::measure::block_height;
 use crate::render::BlockHighlight;
+use crate::render::FontSettings;
+use crate::render::FontStyle;
 use crate::render::RenderContext;
 use crate::render::RenderMessage;
 use crate::render::render_partial_list;
@@ -185,16 +186,17 @@ impl ParagraphContent<'_> {
         start: usize,
         content_width: f32,
         font_size: f32,
-        family: font::Family,
+        fonts: &FontSettings,
     ) -> Paragraph {
         let size = render::paragraph_font_size(self.style, font_size);
         let spans = render::owned_paragraph_spans(
             self.text[char_offset_to_byte(self.text, start)..].to_string(),
             slice_spans(self.spans, start, usize::MAX),
-            family,
+            fonts,
+            FontStyle::Regular,
             size,
         );
-        render::layout_paragraph(&spans, self.style, family, size, content_width)
+        render::layout_paragraph(&spans, self.style, fonts, size, content_width)
     }
 
     /// Rendered height of the paragraph shown from character `start` on,
@@ -204,7 +206,7 @@ impl ParagraphContent<'_> {
         start: usize,
         content_width: f32,
         font_size: f32,
-        family: font::Family,
+        fonts: &FontSettings,
         max_image_height: f32,
     ) -> f32 {
         let (top, bottom) = render::block_margins(self.style);
@@ -214,7 +216,7 @@ impl ParagraphContent<'_> {
                 content_width,
                 (max_image_height - top - bottom).max(0.0),
                 render::paragraph_font_size(self.style, font_size),
-                family,
+                fonts,
                 self.style.text_align.as_ref(),
             );
             let start_top = layout
@@ -224,7 +226,7 @@ impl ParagraphContent<'_> {
                 .map_or(layout.height, |line| line.top);
             return layout.height - start_top + top + bottom;
         }
-        let layout = self.layout_from(start, content_width, font_size, family);
+        let layout = self.layout_from(start, content_width, font_size, fonts);
         layout.min_bounds().height + top + bottom
     }
 
@@ -239,7 +241,7 @@ impl ParagraphContent<'_> {
         start: usize,
         content_width: f32,
         font_size: f32,
-        family: font::Family,
+        fonts: &FontSettings,
         available_height: f32,
         max_image_height: f32,
     ) -> Option<usize> {
@@ -250,7 +252,7 @@ impl ParagraphContent<'_> {
                 content_width,
                 (max_image_height - top - bottom).max(0.0),
                 render::paragraph_font_size(self.style, font_size),
-                family,
+                fonts,
                 self.style.text_align.as_ref(),
             );
             let mut lines = layout
@@ -266,7 +268,7 @@ impl ParagraphContent<'_> {
                 .find(|line| line.top + line.height - first.top > available)
                 .map(|line| line.start);
         }
-        let layout = self.layout_from(start, content_width, font_size, family);
+        let layout = self.layout_from(start, content_width, font_size, fonts);
         first_overflowing_char(&layout, available_height - top - bottom)
             .map(|offset| start + offset)
     }
@@ -322,7 +324,7 @@ fn effective_block_height(
             from.char_offset,
             content_width,
             ctx.font_size,
-            ctx.family,
+            &ctx.fonts,
             ctx.max_image_height,
         ),
         _ => measurer.height(
@@ -430,7 +432,7 @@ pub fn render_block_part<'a>(
                 &ctx.paragraph_style(style),
                 highlight,
                 ctx.font_size,
-                ctx.family,
+                &ctx.fonts,
             )
         }
         ContentBlock::Preformatted {
@@ -442,6 +444,7 @@ pub fn render_block_part<'a>(
             render_partial_preformatted(
                 text[char_offset_to_byte(text, s)..char_offset_to_byte(text, e)].to_string(),
                 slice_spans(spans, s, e),
+                &ctx.fonts,
                 size,
                 (s == 0).then(|| text.clone()),
                 (ctx.copy_code_label)(),
@@ -648,13 +651,14 @@ fn decode_nested_cut(block: &ContentBlock, mut offset: usize) -> BlockCut {
 /// `available_height` pixels: between the items, or inside the first item
 /// that does not fit, at the start of its first line that does not fit.
 /// Returns `None` when all of it fits.
+#[allow(clippy::too_many_arguments)]
 fn split_list(
     items: &[ListItem],
     ordered_start: Option<u32>,
     from: BlockCut,
     content_width: f32,
     font_size: f32,
-    family: font::Family,
+    fonts: &FontSettings,
     available_height: f32,
     max_image_height: f32,
 ) -> Option<BlockCut> {
@@ -671,7 +675,7 @@ fn split_list(
                 content_width,
                 max_image_height,
                 font_size,
-                family,
+                fonts,
                 None,
             );
             let start = if part.start == 0 {
@@ -706,8 +710,8 @@ fn split_list(
                 char_offset: offset,
             });
         }
-        let spans = render::list_item_part_spans(&items[part.index], part, family, font_size);
-        let layout = render::layout_list_item(&spans, family, font_size, content_width);
+        let spans = render::list_item_part_spans(&items[part.index], part, fonts, font_size);
+        let layout = render::layout_list_item(&spans, fonts, font_size, content_width);
         let spacing = if i > 0 {
             render::list_item_spacing()
         } else {
@@ -749,6 +753,7 @@ fn split_preformatted(
     start: usize,
     content_width: f32,
     font_size: f32,
+    fonts: &FontSettings,
     available_height: f32,
 ) -> Option<usize> {
     let start = start.min(text.chars().count());
@@ -759,10 +764,12 @@ fn split_preformatted(
         let spans = render::owned_paragraph_spans(
             shown.to_string(),
             slice_spans(spans, start, start + shown.chars().count()),
-            cosmic::font::mono().family,
+            fonts,
+            FontStyle::Monospace,
             font_size,
         );
-        let layout = render::layout_preformatted(&spans, font_size, content_width - padding.x());
+        let layout =
+            render::layout_preformatted(&spans, fonts, font_size, content_width - padding.x());
         let overflows = layout
             .buffer()
             .layout_runs()
@@ -872,7 +879,7 @@ fn split_container(
                         width,
                         child_ctx.max_image_height,
                         child_ctx.font_size,
-                        ctx.family,
+                        &ctx.fonts,
                         style.text_align.as_ref(),
                     );
                     let offset = if start == 0 { 0 } else { prefix_len + start };
@@ -900,7 +907,7 @@ fn split_container(
                         spans,
                         start,
                         usize::MAX,
-                        ctx.family,
+                        &ctx.fonts,
                         ctx.font_size,
                     );
                     // The prefix is laid out before the text, on its first line.
@@ -908,7 +915,7 @@ fn split_container(
                     let layout = render::layout_paragraph(
                         &spans,
                         &ctx.paragraph_style(&BlockStyle::default()),
-                        ctx.family,
+                        &ctx.fonts,
                         child_ctx.font_size,
                         width,
                     );
@@ -1088,7 +1095,6 @@ pub fn try_split_block(
     from: BlockCut,
 ) -> Option<BlockCut> {
     let font_size = ctx.font_size;
-    let family = ctx.family;
     if let Some((items, ordered_start)) = list_parts(block) {
         return split_list(
             items,
@@ -1096,7 +1102,7 @@ pub fn try_split_block(
             from,
             content_width,
             font_size,
-            family,
+            &ctx.fonts,
             available_height,
             ctx.max_image_height,
         )
@@ -1116,7 +1122,7 @@ pub fn try_split_block(
             from.char_offset,
             content_width,
             font_size,
-            family,
+            &ctx.fonts,
             available_height,
             ctx.max_image_height,
         ),
@@ -1128,6 +1134,7 @@ pub fn try_split_block(
             from.char_offset,
             content_width,
             render::paragraph_font_size(style, font_size),
+            &ctx.fonts,
             available_height,
         ),
         _ => None,
@@ -1508,7 +1515,7 @@ mod tests {
             120.0,
             100.0,
             16.0,
-            font::Family::SansSerif,
+            &FontSettings::default(),
             None,
         );
         assert_eq!(
@@ -1546,7 +1553,7 @@ mod tests {
             spans: &spans,
             style: &style,
         };
-        let height = content.height_from(0, 200.0, 16.0, font::Family::SansSerif, 100.0);
+        let height = content.height_from(0, 200.0, 16.0, &FontSettings::default(), 100.0);
         assert!(height <= 100.01, "height was {height}");
     }
 
@@ -1624,19 +1631,19 @@ mod tests {
         };
         let width = 110.0;
         let size = 16.0;
-        let family = font::Family::SansSerif;
+        let fonts = FontSettings::default();
         let layout = crate::inline::layout_with_font(
             &render::inline_items(&spans),
             width,
             100.0,
             size,
-            family,
+            &fonts,
             None,
         );
         assert!(layout.lines.len() > 2);
         let first = &layout.lines[0];
         let cut = content
-            .split_from(0, width, size, family, first.height + 0.1, 100.0)
+            .split_from(0, width, size, &fonts, first.height + 0.1, 100.0)
             .unwrap();
         assert_eq!(cut, layout.lines[1].start);
         let next = content
@@ -1644,7 +1651,7 @@ mod tests {
                 cut,
                 width,
                 size,
-                family,
+                &fonts,
                 layout.lines[1].height + 0.1,
                 100.0,
             )
@@ -1659,7 +1666,7 @@ mod tests {
         let ctx = RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
-            family: font::Family::SansSerif,
+            fonts: FontSettings::default(),
             max_image_height: height,
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
@@ -1804,7 +1811,7 @@ mod tests {
         let ctx = RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
-            family: font::Family::SansSerif,
+            fonts: FontSettings::default(),
             max_image_height: 200.0,
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),

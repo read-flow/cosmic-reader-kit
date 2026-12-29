@@ -5,6 +5,14 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `RenderContext.fonts: FontSettings` selects the fonts the reader draws with: `regular` for prose and headings, `mono` for code blocks and inline monospaced spans, which previously always used the active theme's fonts. `InlineWidget.fonts` has the same field. `FontStyle::Regular`/`FontStyle::Monospace` selects which font a span or block is drawn in, and the span factories (`paragraph_spans`, `owned_paragraph_spans`, `render_partial_paragraph`, `render_partial_preformatted`, `layout_preformatted`, `list_item_part_spans`, `footnote_paragraph_spans`, and `inline::layout_with_font`) take the settings. Set `regular` and `mono` to the active theme's fonts to keep the previous appearance.
+
+### Fixed
+
+- Inline monospaced spans keep their bold and italic styling. Previously the font was reset to the default weight and style when a span's monospace font was applied, dropping emphasis.
+
 ## [0.1.4] - 2026-12-20
 
 ### Fixed

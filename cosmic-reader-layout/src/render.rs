@@ -72,6 +72,44 @@ pub enum BookImage {
     Svg(widget::svg::Handle),
 }
 
+/// The fonts a reader draws with: the prose font and the monospace font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontSettings {
+    /// The font prose and regular spans are drawn in.
+    pub regular: Font,
+    /// The font code blocks and monospaced spans are drawn in.
+    pub mono: Font,
+}
+
+impl FontSettings {
+    /// The font `style` draws with.
+    pub fn font(&self, style: FontStyle) -> Font {
+        match style {
+            FontStyle::Regular => self.regular,
+            FontStyle::Monospace => self.mono,
+        }
+    }
+}
+
+impl Default for FontSettings {
+    fn default() -> Self {
+        Self {
+            regular: Font::default(),
+            mono: Font::MONOSPACE,
+        }
+    }
+}
+
+/// Which font of a [`FontSettings`] draws a span or block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontStyle {
+    /// Prose: paragraphs, headings, lists, tables, footnotes.
+    #[default]
+    Regular,
+    /// Code blocks and monospaced spans.
+    Monospace,
+}
+
 #[derive(Clone, Copy)]
 pub struct RenderContext<'a> {
     pub justify_paragraphs: bool,
@@ -79,7 +117,8 @@ pub struct RenderContext<'a> {
     pub copy_code_label: fn() -> String,
     pub open_image_label: fn() -> String,
     pub open_link_label: fn() -> String,
-    pub family: font::Family,
+    /// The fonts the reader draws with.
+    pub fonts: FontSettings,
     pub max_image_height: f32,
     /// Stable image handles keyed by data pointer, to avoid re-creating handles
     /// each frame (which would produce a new ID and prevent async texture reuse).
@@ -129,20 +168,22 @@ pub fn heading_font_size(level: u8, style: &BlockStyle, font_size: f32) -> f32 {
 }
 
 /// The spans a paragraph is drawn with: its styled spans, or its plain `text`
-/// as a single span in the reader's font.
+/// as a single span in `style`'s font. A span whose [`InlineStyle`] is
+/// monospaced is drawn in the settings' mono font.
 pub fn paragraph_spans<'a>(
     text: &'a str,
     spans: &'a [TextSpan],
-    family: font::Family,
+    fonts: &FontSettings,
+    style: FontStyle,
     size: f32,
 ) -> Vec<Span<'a, RenderMessage>> {
     if spans.is_empty() {
-        vec![span(text).font(Font {
-            family,
-            ..Font::default()
-        })]
+        vec![span(text).font(fonts.font(style))]
     } else {
-        spans.iter().map(|s| styled_span(s, family, size)).collect()
+        spans
+            .iter()
+            .map(|s| styled_span(s, fonts, style, size))
+            .collect()
     }
 }
 
@@ -150,27 +191,25 @@ pub fn paragraph_spans<'a>(
 pub fn owned_paragraph_spans(
     text: String,
     spans: Vec<TextSpan>,
-    family: font::Family,
+    fonts: &FontSettings,
+    style: FontStyle,
     size: f32,
 ) -> Vec<Span<'static, RenderMessage>> {
     if spans.is_empty() {
-        vec![span(text).font(Font {
-            family,
-            ..Font::default()
-        })]
+        vec![span(text).font(fonts.font(style))]
     } else {
         spans
             .into_iter()
-            .map(|s| owned_styled_span(s, family, size))
+            .map(|s| owned_styled_span(s, fonts, style, size))
             .collect()
     }
 }
 
-/// Draw paragraph `spans`.
+/// Draw paragraph `spans` in the regular font.
 fn paragraph_text<'a>(
     spans: Vec<Span<'a, RenderMessage>>,
     style: &BlockStyle,
-    family: font::Family,
+    fonts: &FontSettings,
     size: f32,
 ) -> Element<'a, RenderMessage> {
     apply_text_align(
@@ -178,10 +217,7 @@ fn paragraph_text<'a>(
             .on_link_click(|m| m)
             .size(size)
             .line_height(PARAGRAPH_LINE_HEIGHT)
-            .font(Font {
-                family,
-                ..Font::default()
-            })
+            .font(fonts.font(FontStyle::Regular))
             .width(Length::Fill)
             .align_x(text_alignment(style))
             .into(),
@@ -194,7 +230,7 @@ fn paragraph_text<'a>(
 pub fn layout_paragraph(
     spans: &[Span<'_, RenderMessage>],
     style: &BlockStyle,
-    family: font::Family,
+    fonts: &FontSettings,
     size: f32,
     width: f32,
 ) -> Paragraph {
@@ -203,10 +239,7 @@ pub fn layout_paragraph(
         bounds: Size::new(width, f32::INFINITY),
         size: Pixels(size),
         line_height: PARAGRAPH_LINE_HEIGHT,
-        font: Font {
-            family,
-            ..Font::default()
-        },
+        font: fonts.font(FontStyle::Regular),
         align_x: text_alignment(style),
         align_y: Vertical::Top,
         shaping: Shaping::Advanced,
@@ -303,7 +336,7 @@ pub(crate) fn render_inline_paragraph<'a>(
         open_image_label: (ctx.open_image_label)(),
         open_link_label: (ctx.open_link_label)(),
         font_size: paragraph_font_size(style, ctx.font_size),
-        family: ctx.family,
+        fonts: ctx.fonts,
         max_image_height: (ctx.max_image_height - block_margins(style).0 - block_margins(style).1)
             .max(0.0),
         source_range: range,
@@ -320,14 +353,14 @@ pub fn render_partial_paragraph<'a>(
     style: &BlockStyle,
     highlight: BlockHighlight,
     font_size: f32,
-    family: font::Family,
+    fonts: &FontSettings,
 ) -> Element<'a, RenderMessage> {
     let size = paragraph_font_size(style, font_size);
     apply_highlight(
         paragraph_text(
-            owned_paragraph_spans(text, spans, family, size),
+            owned_paragraph_spans(text, spans, fonts, FontStyle::Regular, size),
             style,
-            family,
+            fonts,
             size,
         ),
         highlight,
@@ -347,17 +380,18 @@ pub fn preformatted_padding() -> Padding {
     Padding::from([space_xxs, space_s])
 }
 
-/// Draw code block `spans` in the monospace font at the reader's font `size`,
-/// wrapping lines too long for the page.
+/// Draw code block `spans` in the settings' mono font at the reader's font
+/// `size`, wrapping lines too long for the page.
 fn preformatted_text<'a>(
     spans: Vec<Span<'a, RenderMessage>>,
+    fonts: &FontSettings,
     size: f32,
 ) -> Element<'a, RenderMessage> {
     rich_text(spans)
         .on_link_click(|m| m)
         .size(size)
         .line_height(PREFORMATTED_LINE_HEIGHT)
-        .font(cosmic::font::mono())
+        .font(fonts.font(FontStyle::Monospace))
         .wrapping(Wrapping::WordOrGlyph)
         .width(Length::Fill)
         .into()
@@ -366,13 +400,18 @@ fn preformatted_text<'a>(
 /// Lay out code block `spans` `width` pixels wide exactly as
 /// [`preformatted_text`] draws them, excluding the padding (see
 /// [`preformatted_padding`]).
-pub fn layout_preformatted(spans: &[Span<'_, RenderMessage>], size: f32, width: f32) -> Paragraph {
+pub fn layout_preformatted(
+    spans: &[Span<'_, RenderMessage>],
+    fonts: &FontSettings,
+    size: f32,
+    width: f32,
+) -> Paragraph {
     Paragraph::with_spans(cosmic::iced::advanced::Text {
         content: spans,
         bounds: Size::new(width, f32::INFINITY),
         size: Pixels(size),
         line_height: PREFORMATTED_LINE_HEIGHT,
-        font: cosmic::font::mono(),
+        font: fonts.font(FontStyle::Monospace),
         align_x: Horizontal::Left.into(),
         align_y: Vertical::Top,
         shaping: Shaping::Advanced,
@@ -385,11 +424,12 @@ pub fn layout_preformatted(spans: &[Span<'_, RenderMessage>], size: f32, width: 
 /// button that copies it.
 fn code_block<'a>(
     spans: Vec<Span<'a, RenderMessage>>,
+    fonts: &FontSettings,
     size: f32,
     text_to_copy: Option<String>,
     copy_code_label: String,
 ) -> Element<'a, RenderMessage> {
-    let code_block = widget::container(preformatted_text(spans, size))
+    let code_block = widget::container(preformatted_text(spans, fonts, size))
         .padding(preformatted_padding())
         .class(Container::Secondary)
         .width(Length::Fill);
@@ -413,12 +453,14 @@ fn code_block<'a>(
 pub fn render_partial_preformatted(
     text: String,
     spans: Vec<TextSpan>,
+    fonts: &FontSettings,
     font_size: f32,
     full_text_to_copy: Option<String>,
     copy_code_label: String,
 ) -> Element<'static, RenderMessage> {
     code_block(
-        owned_paragraph_spans(text, spans, cosmic::font::mono().family, font_size),
+        owned_paragraph_spans(text, spans, fonts, FontStyle::Monospace, font_size),
+        fonts,
         font_size,
         full_text_to_copy,
         copy_code_label,
@@ -470,13 +512,9 @@ impl<'a> RenderContext<'a> {
 
     fn render_block_inner(&self, block: &'a ContentBlock) -> Element<'a, RenderMessage> {
         let font_size = self.font_size;
-        let family = self.family;
         let max_image_height = self.max_image_height;
 
-        let font = Font {
-            family,
-            ..Font::default()
-        };
+        let font = self.fonts.font(FontStyle::Regular);
 
         match block {
             ContentBlock::LinkedImage { href, image } => {
@@ -580,9 +618,9 @@ impl<'a> RenderContext<'a> {
                     );
                 }
                 paragraph_text(
-                    paragraph_spans(text, spans, family, size),
+                    paragraph_spans(text, spans, &self.fonts, FontStyle::Regular, size),
                     style,
-                    family,
+                    &self.fonts,
                     size,
                 )
             }
@@ -600,9 +638,9 @@ impl<'a> RenderContext<'a> {
                 }
                 let size = paragraph_font_size(&style, font_size);
                 paragraph_text(
-                    paragraph_spans(text, spans, family, size),
+                    paragraph_spans(text, spans, &self.fonts, FontStyle::Regular, size),
                     &style,
-                    family,
+                    &self.fonts,
                     size,
                 )
             }
@@ -611,7 +649,8 @@ impl<'a> RenderContext<'a> {
             } => {
                 let size = paragraph_font_size(style, font_size);
                 code_block(
-                    paragraph_spans(text, spans, cosmic::font::mono().family, size),
+                    paragraph_spans(text, spans, &self.fonts, FontStyle::Monospace, size),
+                    &self.fonts,
                     size,
                     Some(text.clone()),
                     (self.copy_code_label)(),
@@ -793,11 +832,11 @@ impl<'a> RenderContext<'a> {
                         spans,
                         from.char_offset,
                         to.map_or(usize::MAX, |to| to.char_offset),
-                        self.family,
+                        &self.fonts,
                         self.font_size,
                     ),
                     &self.paragraph_style(&BlockStyle::default()),
-                    self.family,
+                    &self.fonts,
                     footnote_font_size(self.font_size),
                 )
             }
@@ -822,7 +861,6 @@ impl<'a> RenderContext<'a> {
         else {
             return None;
         };
-        let family = self.family;
         let caption_size = (self.font_size * 0.85).max(10.0);
         if !caption.is_empty() {
             if caption.iter().any(|span| span.image.is_some()) {
@@ -842,7 +880,7 @@ impl<'a> RenderContext<'a> {
             }
             let iced_spans: Vec<_> = caption
                 .iter()
-                .map(|s| styled_span(s, family, caption_size))
+                .map(|s| styled_span(s, &self.fonts, FontStyle::Regular, caption_size))
                 .collect();
             Some(
                 widget::container(
@@ -859,9 +897,8 @@ impl<'a> RenderContext<'a> {
                 widget::text::caption(caption_text.as_str())
                     .size(caption_size)
                     .font(Font {
-                        family,
                         style: font::Style::Italic,
-                        ..Font::default()
+                        ..self.fonts.font(FontStyle::Regular)
                     })
                     .width(Length::Fill)
                     .align_x(Horizontal::Center)
@@ -989,7 +1026,6 @@ pub fn render_table_row<'a>(
     ctx: &RenderContext<'_>,
 ) -> Element<'a, RenderMessage> {
     let font_size = ctx.font_size;
-    let family = ctx.family;
     let cosmic_theme::Spacing {
         space_xxs, space_s, ..
     } = theme::active().cosmic().spacing;
@@ -1028,7 +1064,7 @@ pub fn render_table_row<'a>(
                 cell.spans
                     .iter()
                     .map(|s| {
-                        let mut sp = styled_span(s, family, font_size);
+                        let mut sp = styled_span(s, &ctx.fonts, FontStyle::Regular, font_size);
                         // Force bold for header cells whose spans aren't already bold.
                         if cell.is_header && !s.style.bold {
                             let font = sp.font.unwrap_or_default();
@@ -1044,15 +1080,11 @@ pub fn render_table_row<'a>(
                 let mut s = span(cell.text.as_str());
                 if cell.is_header {
                     s = s.font(Font {
-                        family,
                         weight: font::Weight::Bold,
-                        ..Font::default()
+                        ..ctx.fonts.font(FontStyle::Regular)
                     });
                 } else {
-                    s = s.font(Font {
-                        family,
-                        ..Font::default()
-                    });
+                    s = s.font(ctx.fonts.font(FontStyle::Regular));
                 }
                 vec![s]
             } else {
@@ -1128,30 +1160,33 @@ fn apply_text_align<'a>(
         .into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn style_span<'a>(
     mut s: cosmic::iced::widget::text::Span<'a, RenderMessage>,
-    family: font::Family,
+    fonts: &FontSettings,
+    style: FontStyle,
     font_size: f32,
     inline: &InlineStyle,
     color: Option<[u8; 3]>,
     font_size_em: Option<f32>,
     link: Option<String>,
 ) -> cosmic::iced::widget::text::Span<'a, RenderMessage> {
-    let weight = if inline.bold {
-        font::Weight::Bold
-    } else {
-        font::Weight::Normal
-    };
-    let font_style = if inline.italic {
-        font::Style::Italic
-    } else {
-        font::Style::Normal
-    };
     s = s.font(Font {
-        family,
-        weight,
-        style: font_style,
-        ..Font::default()
+        weight: if inline.bold {
+            font::Weight::Bold
+        } else {
+            font::Weight::Normal
+        },
+        style: if inline.italic {
+            font::Style::Italic
+        } else {
+            font::Style::Normal
+        },
+        ..fonts.font(if inline.monospaced {
+            FontStyle::Monospace
+        } else {
+            style
+        })
     });
     if inline.underline {
         s = s.underline(true);
@@ -1160,7 +1195,6 @@ fn style_span<'a>(
         s = s.strikethrough(true);
     }
     if inline.monospaced {
-        s = s.font(cosmic::font::mono());
         let theme = cosmic::theme::active();
         let background = theme.cosmic().secondary(false);
         s = s.background(Background::Color(background.base.into()));
@@ -1185,12 +1219,14 @@ fn style_span<'a>(
 
 fn owned_styled_span(
     ts: TextSpan,
-    family: font::Family,
+    fonts: &FontSettings,
+    style: FontStyle,
     font_size: f32,
 ) -> cosmic::iced::widget::text::Span<'static, RenderMessage> {
     style_span(
         span(ts.text),
-        family,
+        fonts,
+        style,
         font_size,
         &ts.style,
         ts.color,
@@ -1256,7 +1292,7 @@ pub fn list_item_parts(
 pub fn list_item_part_spans<'a>(
     item: &'a ListItem,
     part: &ListItemPart,
-    family: font::Family,
+    fonts: &FontSettings,
     size: f32,
 ) -> Vec<Span<'a, RenderMessage>> {
     prefixed_spans(
@@ -1265,30 +1301,28 @@ pub fn list_item_part_spans<'a>(
         &item.spans,
         part.start,
         part.end,
-        family,
+        fonts,
+        FontStyle::Regular,
         size,
     )
 }
 
 /// The spans characters `start..end` of a paragraph's `text` (styled by
 /// `spans`) are drawn with, after `prefix`.
+#[allow(clippy::too_many_arguments)]
 fn prefixed_spans<'a>(
     prefix: Option<String>,
     text: &'a str,
     spans: &'a [TextSpan],
     start: usize,
     end: usize,
-    family: font::Family,
+    fonts: &FontSettings,
+    style: FontStyle,
     size: f32,
 ) -> Vec<Span<'a, RenderMessage>> {
-    let prefix = prefix.map(|prefix| {
-        span(prefix).font(Font {
-            family,
-            ..Font::default()
-        })
-    });
+    let prefix = prefix.map(|prefix| span(prefix).font(fonts.font(style)));
     let text = if start == 0 && end == usize::MAX {
-        paragraph_spans(text, spans, family, size)
+        paragraph_spans(text, spans, fonts, style, size)
     } else {
         let char_count = text.chars().count();
         let start = start.min(char_count);
@@ -1296,7 +1330,8 @@ fn prefixed_spans<'a>(
         owned_paragraph_spans(
             text[char_offset_to_byte(text, start)..char_offset_to_byte(text, end)].to_string(),
             slice_spans(spans, start, end),
-            family,
+            fonts,
+            style,
             size,
         )
     };
@@ -1355,7 +1390,7 @@ pub fn footnote_paragraph_spans<'a>(
     spans: &'a [TextSpan],
     start: usize,
     end: usize,
-    family: font::Family,
+    fonts: &FontSettings,
     font_size: f32,
 ) -> Vec<Span<'a, RenderMessage>> {
     prefixed_spans(
@@ -1364,7 +1399,8 @@ pub fn footnote_paragraph_spans<'a>(
         spans,
         start,
         end,
-        family,
+        fonts,
+        FontStyle::Regular,
         footnote_font_size(font_size),
     )
 }
@@ -1388,11 +1424,11 @@ pub fn list_item_spacing() -> f32 {
 /// [`render_partial_list`] draws them.
 pub fn layout_list_item(
     spans: &[Span<'_, RenderMessage>],
-    family: font::Family,
+    fonts: &FontSettings,
     size: f32,
     width: f32,
 ) -> Paragraph {
-    layout_paragraph(spans, &BlockStyle::default(), family, size, width)
+    layout_paragraph(spans, &BlockStyle::default(), fonts, size, width)
 }
 
 pub(crate) fn inline_list_spans(
@@ -1426,7 +1462,6 @@ pub fn render_partial_list<'a>(
     ctx: &RenderContext<'_>,
 ) -> Element<'a, RenderMessage> {
     let font_size = ctx.font_size;
-    let family = ctx.family;
     let parts = list_item_parts(items, ordered_start, from, to);
     let mut col = widget::column::with_capacity(parts.len())
         .spacing(list_item_spacing())
@@ -1452,9 +1487,9 @@ pub fn render_partial_list<'a>(
             continue;
         }
         col = col.push(paragraph_text(
-            list_item_part_spans(&items[part.index], part, family, font_size),
+            list_item_part_spans(&items[part.index], part, &ctx.fonts, font_size),
             &BlockStyle::default(),
-            family,
+            &ctx.fonts,
             font_size,
         ));
     }
@@ -1463,12 +1498,14 @@ pub fn render_partial_list<'a>(
 
 fn styled_span<'a>(
     ts: &'a TextSpan,
-    family: font::Family,
+    fonts: &FontSettings,
+    style: FontStyle,
     font_size: f32,
 ) -> cosmic::iced::widget::text::Span<'a, RenderMessage> {
     style_span(
         span(ts.text.as_str()),
-        family,
+        fonts,
+        style,
         font_size,
         &ts.style,
         ts.color,
@@ -1503,6 +1540,112 @@ fn search_match_background(theme: &cosmic::Theme) -> cosmic::iced::Color {
 }
 
 #[cfg(test)]
+mod font_family_tests {
+    use super::*;
+
+    fn mono_span(text: &str) -> TextSpan {
+        TextSpan {
+            origins: Vec::new(),
+            text: text.into(),
+            image: None,
+            style: InlineStyle {
+                monospaced: true,
+                ..Default::default()
+            },
+            link: None,
+            color: None,
+            font_size_em: None,
+        }
+    }
+
+    fn test_fonts(mono: Font) -> FontSettings {
+        FontSettings {
+            regular: Font::default(),
+            mono,
+        }
+    }
+
+    #[test]
+    fn font_settings_resolve_each_style_to_its_font() {
+        let fonts = test_fonts(Font::with_name("MonoTest"));
+        assert_eq!(fonts.font(FontStyle::Regular), Font::default());
+        assert_eq!(
+            fonts.font(FontStyle::Monospace),
+            Font::with_name("MonoTest")
+        );
+    }
+
+    #[test]
+    fn paragraph_spans_draw_monospaced_spans_in_the_mono_font() {
+        let spans = [mono_span("code")];
+        let drawn = paragraph_spans(
+            "code",
+            &spans,
+            &test_fonts(Font::with_name("MonoTest")),
+            FontStyle::Regular,
+            16.0,
+        );
+        assert_eq!(
+            drawn[0].font.map(|font| font.family),
+            Some(font::Family::Name("MonoTest"))
+        );
+    }
+
+    #[test]
+    fn paragraph_spans_draw_plain_text_in_the_block_style_font() {
+        let drawn = paragraph_spans(
+            "code",
+            &[],
+            &test_fonts(Font::with_name("MonoTest")),
+            FontStyle::Monospace,
+            16.0,
+        );
+        assert_eq!(
+            drawn[0].font.map(|font| font.family),
+            Some(font::Family::Name("MonoTest"))
+        );
+    }
+
+    #[test]
+    fn monospaced_spans_keep_bold_and_italic() {
+        let mut span = mono_span("code");
+        span.style.bold = true;
+        span.style.italic = true;
+        let spans = [span];
+        let fonts = FontSettings::default();
+        let drawn = paragraph_spans("code", &spans, &fonts, FontStyle::Regular, 16.0);
+        let font = drawn[0].font.unwrap();
+        assert_eq!(font.weight, font::Weight::Bold);
+        assert_eq!(font.style, font::Style::Italic);
+        assert_eq!(font.family, font::Family::Monospace);
+    }
+
+    #[test]
+    fn mono_font_changes_code_block_layout() {
+        let spans = [mono_span("MMMMMMMMMM")];
+        let width = |mono: Font| {
+            let fonts = test_fonts(mono);
+            layout_preformatted(
+                &paragraph_spans("MMMMMMMMMM", &spans, &fonts, FontStyle::Monospace, 16.0),
+                &fonts,
+                16.0,
+                300.0,
+            )
+            .min_bounds()
+            .width
+        };
+        assert_ne!(
+            width(Font::MONOSPACE),
+            width(Font {
+                family: font::Family::Serif,
+                ..Font::default()
+            }),
+            "code block layout should follow the mono font"
+        );
+    }
+}
+
+#[cfg(test)]
 mod justification_tests {
     use super::*;
 
@@ -1530,7 +1673,7 @@ mod justification_tests {
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
             open_link_label: || "Open link".into(),
-            family: font::Family::SansSerif,
+            fonts: FontSettings::default(),
             max_image_height: 100.0,
             image_handles: &handles,
             inline_image_handles: &Default::default(),
@@ -1565,7 +1708,7 @@ mod justification_tests {
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
             open_link_label: || "Open link".into(),
-            family: font::Family::SansSerif,
+            fonts: FontSettings::default(),
             max_image_height: 400.0,
             image_handles: &Default::default(),
             inline_image_handles: &Default::default(),
@@ -1593,7 +1736,7 @@ mod justification_tests {
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
             open_link_label: || "Open link".into(),
-            family: font::Family::SansSerif,
+            fonts: FontSettings::default(),
             max_image_height: 400.0,
             image_handles: &handles,
             inline_image_handles: &Default::default(),
@@ -1639,7 +1782,7 @@ mod justification_tests {
     fn justification_fills_wrapped_lines_and_leaves_the_last_line_ragged() {
         let width = 240.0;
         let size = 16.0;
-        let family = font::Family::SansSerif;
+        let fonts = FontSettings::default();
         let spans = vec![
             span("The first sentence has several words and "),
             span("a link").link(RenderMessage::FollowLink("#note".into())),
@@ -1650,8 +1793,8 @@ mod justification_tests {
             text_align: Some(TextAlign::Justify),
             ..BlockStyle::default()
         };
-        let left_layout = layout_paragraph(&spans, &left, family, size, width);
-        let justified_layout = layout_paragraph(&spans, &justified, family, size, width);
+        let left_layout = layout_paragraph(&spans, &left, &fonts, size, width);
+        let justified_layout = layout_paragraph(&spans, &justified, &fonts, size, width);
         let left_widths: Vec<_> = left_layout
             .buffer()
             .layout_runs()

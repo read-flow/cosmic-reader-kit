@@ -10,6 +10,8 @@ use cosmic_text::Metrics;
 use cosmic_text::Shaping;
 
 use crate::render::BookImage;
+use crate::render::FontSettings;
+use crate::render::FontStyle;
 use crate::render::RenderMessage;
 
 /// A paragraph component. An image occupies one logical character.
@@ -73,7 +75,8 @@ pub struct InlineWidget {
     pub open_image_label: String,
     pub open_link_label: String,
     pub font_size: f32,
-    pub family: cosmic::iced::font::Family,
+    /// The fonts monospaced spans are shaped in.
+    pub fonts: FontSettings,
     pub alignment: Option<crate::TextAlign>,
     pub max_image_height: f32,
     /// Full-paragraph logical scalar range, bounded by shaped line starts.
@@ -222,7 +225,7 @@ impl cosmic::iced::advanced::Widget<RenderMessage, cosmic::Theme, cosmic::Render
             width,
             self.max_image_height,
             self.font_size,
-            self.family,
+            &self.fonts,
             self.alignment.as_ref(),
         );
         let mut result = result;
@@ -650,7 +653,7 @@ pub fn layout(
         width,
         max_image_height,
         font_size,
-        cosmic::iced::font::Family::SansSerif,
+        &FontSettings::default(),
         None,
     )
 }
@@ -660,15 +663,12 @@ pub fn layout_with_font(
     width: f32,
     max_image_height: f32,
     font_size: f32,
-    family: cosmic::iced::font::Family,
+    fonts: &FontSettings,
     alignment: Option<&crate::TextAlign>,
 ) -> InlineLayout {
     let mut system = font_system().write().expect("font system lock");
     let metrics = Metrics::new(font_size, font_size * 1.4);
-    let base = cosmic::iced::advanced::graphics::text::to_attributes(cosmic::iced::Font {
-        family,
-        ..cosmic::iced::Font::default()
-    });
+    let base = cosmic::iced::advanced::graphics::text::to_attributes(fonts.regular);
     let mut probe = Buffer::new(system.raw(), metrics);
     probe.set_size(Some(width), None);
     probe.set_rich_text([("\u{fffc}", base.clone())], &base, Shaping::Advanced, None);
@@ -707,15 +707,19 @@ pub fn layout_with_font(
             }
             InlineItem::StyledText(span) => {
                 styled_metadata.insert(index + 1, span);
-                let mut attrs = base.clone().metadata(index + 1);
+                let style = if span.style.monospaced {
+                    FontStyle::Monospace
+                } else {
+                    FontStyle::Regular
+                };
+                let mut attrs =
+                    cosmic::iced::advanced::graphics::text::to_attributes(fonts.font(style))
+                        .metadata(index + 1);
                 if span.style.bold {
                     attrs = attrs.weight(cosmic_text::Weight::BOLD);
                 }
                 if span.style.italic {
                     attrs = attrs.style(cosmic_text::Style::Italic);
-                }
-                if span.style.monospaced {
-                    attrs = attrs.family(cosmic_text::Family::Monospace);
                 }
                 if span.style.underline {
                     attrs = attrs.underline(cosmic_text::UnderlineStyle::Single);
@@ -1149,7 +1153,7 @@ mod tests {
             100.0,
             100.0,
             16.0,
-            cosmic::iced::font::Family::SansSerif,
+            &FontSettings::default(),
             Some(&crate::TextAlign::Left),
         );
         let right = layout_with_font(
@@ -1157,7 +1161,7 @@ mod tests {
             100.0,
             100.0,
             16.0,
-            cosmic::iced::font::Family::SansSerif,
+            &FontSettings::default(),
             Some(&crate::TextAlign::Right),
         );
         assert!(right.images[0].bounds.x > left.images[0].bounds.x + 50.0);
@@ -1184,7 +1188,7 @@ mod tests {
             open_link_label: "Open link".into(),
             fallback_links: [(1, "https://example.com".into())].into_iter().collect(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: None,
@@ -1280,7 +1284,7 @@ mod tests {
             open_link_label: "Open link".into(),
             fallback_links: [(1, "chapter.html".into())].into_iter().collect(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: None,
@@ -1432,7 +1436,7 @@ mod tests {
             open_link_label: "Open link".into(),
             fallback_links: [(1, "one".into()), (2, "two".into())].into_iter().collect(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: range,
@@ -1474,7 +1478,7 @@ mod tests {
             open_image_label: "Afbeelding openen".into(),
             open_link_label: "Link openen".into(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: None,
@@ -1515,7 +1519,7 @@ mod tests {
             open_image_label: "Open image".into(),
             open_link_label: "Open link".into(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: None,
@@ -1571,7 +1575,7 @@ mod tests {
             open_image_label: "Open image".into(),
             open_link_label: "Open link".into(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: None,
@@ -1639,7 +1643,7 @@ mod tests {
             open_image_label: "Open image".into(),
             open_link_label: "Open link".into(),
             font_size: 16.0,
-            family: cosmic::iced::font::Family::SansSerif,
+            fonts: FontSettings::default(),
             alignment: None,
             max_image_height: 100.0,
             source_range: Some((last.start, last.end)),
@@ -1674,5 +1678,41 @@ mod tests {
         let expected = nodes.root()[0].node().bounds().unwrap();
         assert_eq!(rect.y as f64, expected.y0);
         assert_eq!((rect.y + rect.height) as f64, expected.y1);
+    }
+
+    #[test]
+    fn monospaced_spans_use_the_mono_font() {
+        let span = crate::TextSpan {
+            origins: Vec::new(),
+            text: "MMMMMMMMMM".into(),
+            image: None,
+            style: crate::InlineStyle {
+                monospaced: true,
+                ..Default::default()
+            },
+            link: None,
+            color: None,
+            font_size_em: None,
+        };
+        let items = [InlineItem::StyledText(span)];
+        let width = |mono: cosmic::iced::Font| {
+            let fonts = FontSettings {
+                regular: cosmic::iced::Font::default(),
+                mono,
+            };
+            layout_with_font(&items, 300.0, 100.0, 16.0, &fonts, None)
+                .buffer
+                .layout_runs()
+                .map(|run| run.line_w)
+                .sum::<f32>()
+        };
+        assert_ne!(
+            width(cosmic::iced::Font::MONOSPACE),
+            width(cosmic::iced::Font {
+                family: cosmic::iced::font::Family::Serif,
+                ..cosmic::iced::Font::default()
+            }),
+            "inline monospace spans should follow the mono font"
+        );
     }
 }
