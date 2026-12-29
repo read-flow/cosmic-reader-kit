@@ -3,11 +3,15 @@
 All notable changes to this repository are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
 
 ### Added
 
 - `RenderContext.fonts: FontSettings` selects the fonts the reader draws with: `regular` for prose and headings, `mono` for code blocks and inline monospaced spans, which previously always used the active theme's fonts. `InlineWidget.fonts` has the same field. `FontStyle::Regular`/`FontStyle::Monospace` selects which font a span or block is drawn in, and the span factories (`paragraph_spans`, `owned_paragraph_spans`, `render_partial_paragraph`, `render_partial_preformatted`, `layout_preformatted`, `list_item_part_spans`, `footnote_paragraph_spans`, and `inline::layout_with_font`) take the settings. Set `regular` and `mono` to the active theme's fonts to keep the previous appearance.
+
+### Changed
+
+- `RenderContext.family` and `InlineWidget`'s font family field are replaced by `fonts: FontSettings`, and the font family parameters of the span and layout factories are replaced by `&FontSettings` and `FontStyle`. To keep the previous appearance, set `fonts: FontSettings { regular: cosmic::font::default(), mono: cosmic::font::mono() }`.
 
 ### Fixed
 
@@ -43,7 +47,8 @@ All notable changes to this repository are documented here. Format follows
 
 - `cosmic-reader-layout` and `cosmic-reader-widgets`, split out of the Read Flow repository.
 
-[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/read-flow/cosmic-reader-kit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.2.0
 [0.1.4]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.4
 [0.1.3]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.3
 [0.1.2]: https://github.com/read-flow/cosmic-reader-kit/releases/tag/v0.1.2
