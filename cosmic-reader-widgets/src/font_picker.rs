@@ -25,12 +25,15 @@ use cosmic::widget::button;
 use crate::combo_box::DropdownOverlay;
 use crate::combo_box::dropdown_container_style;
 use crate::combo_box::option_button_style;
+use crate::combo_box::reopen_on_press;
+use crate::combo_box::stack_overlays;
 
 /// A font-family picker combining a text input (for filtering) with a floating
 /// overlay list where each option is rendered in its own font.
 ///
-/// The text input uses the font of the *confirmed* selection (`selected`), not
-/// the current filter query, so it stays stable while the user types.
+/// The text input is drawn in the font of the confirmed selection (`selected`),
+/// and shows `value`. The text the user edits is therefore always the text
+/// shown. An application sets `value` to a font's name when it picks that font.
 pub struct FontPicker<'a, Message> {
     options: &'a [&'static str],
     placeholder: String,
@@ -79,7 +82,9 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
         self
     }
 
-    /// Message emitted when the text input gains focus.
+    /// Message emitted when the input is pressed while the dropdown is not
+    /// [`focused`](Self::focused), so a press reopens it even when the input
+    /// kept its internal focus after a selection.
     pub fn on_open(mut self, msg: Message) -> Self {
         self.on_open = Some(msg);
         self
@@ -152,21 +157,11 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
             })
             .unwrap_or(cosmic::iced::Font::DEFAULT);
 
-        // When closed, show the confirmed selection; when open, show the filter query.
-        let display_value = if self.focused {
-            self.value
-        } else {
-            self.selected.unwrap_or(self.value)
-        };
-
-        let mut input = widget::text_input(self.placeholder, display_value)
+        let mut input = widget::text_input(self.placeholder, self.value)
             .font(input_font)
             .on_input(on_change)
             .width(Length::Fill);
 
-        if let Some(msg) = self.on_open {
-            input = input.on_focus(msg);
-        }
         if let Some(msg) = on_close.clone() {
             input = input.on_unfocus(msg);
         }
@@ -214,6 +209,8 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
             text_input: input.into(),
             dropdown,
             has_overlay,
+            on_open: self.on_open,
+            focused: self.focused,
             width: self.width,
         })
     }
@@ -225,6 +222,8 @@ struct FontPickerWidget<'a, Message> {
     text_input: Element<'a, Message>,
     dropdown: Element<'a, Message>,
     has_overlay: bool,
+    on_open: Option<Message>,
+    focused: bool,
     width: Length,
 }
 
@@ -299,6 +298,14 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        reopen_on_press(
+            self.on_open.as_ref(),
+            self.focused,
+            event,
+            layout,
+            cursor,
+            shell,
+        );
         self.text_input.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -336,22 +343,25 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let bounds = layout.bounds();
+        let (text_trees, dropdown_trees) = tree.children.split_at_mut(1);
+        let text_overlay = self.text_input.as_widget_mut().overlay(
+            &mut text_trees[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        );
         if !self.has_overlay {
-            return self.text_input.as_widget_mut().overlay(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                viewport,
-                translation,
-            );
+            return text_overlay;
         }
 
-        let bounds = layout.bounds();
-        Some(overlay::Element::new(Box::new(DropdownOverlay {
+        let dropdown = overlay::Element::new(Box::new(DropdownOverlay {
             content: &mut self.dropdown,
-            tree: &mut tree.children[1],
+            tree: &mut dropdown_trees[0],
             target: bounds + translation,
-        })))
+        }));
+        Some(stack_overlays(dropdown, text_overlay))
     }
 }
 
@@ -367,7 +377,7 @@ mod tests {
 
     #[golden_test(400, 80)]
     fn font_picker_closed() -> cosmic::Element<'static, String> {
-        FontPicker::new(TEST_FONTS, "Choose font…", "", |s| s)
+        FontPicker::new(TEST_FONTS, "Choose font…", "Noto Serif", |s| s)
             .selected("Noto Serif")
             .view()
     }
@@ -394,5 +404,206 @@ mod tests {
             .selected("Noto Serif")
             .focused(true)
             .view()
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use std::ops::Deref;
+    use std::ops::DerefMut;
+
+    use cosmic::iced::Length;
+    use cosmic::iced::Rectangle;
+
+    use super::*;
+    use crate::test_support::Driver;
+    use crate::test_support::SIZE;
+
+    const OPTIONS: &[&str] = &["Noto Sans", "Noto Serif", "Noto Sans Mono"];
+
+    #[derive(Clone, Debug)]
+    enum Msg {
+        Change(String),
+        Select(&'static str),
+        Open,
+        Close,
+    }
+
+    #[derive(Default)]
+    struct Model {
+        value: String,
+        selected: Option<&'static str>,
+        focused: bool,
+        close_on_select: bool,
+        /// Space above the picker, which moves it down the window.
+        top: f32,
+    }
+
+    fn view(model: &Model) -> Element<'_, Msg> {
+        let picker = FontPicker::new(OPTIONS, "Choose font…", &model.value, |value| {
+            Msg::Change(value)
+        })
+        .on_open(Msg::Open)
+        .on_close(Msg::Close)
+        .focused(model.focused);
+        let picker = match model.selected {
+            Some(name) => picker.selected(name),
+            None => picker,
+        };
+        let picker = if model.close_on_select {
+            picker
+                .on_select(|name| {
+                    Msg::Select(OPTIONS.iter().copied().find(|o| *o == name).unwrap())
+                })
+                .view()
+        } else {
+            picker.view()
+        };
+        if model.top > 0.0 {
+            cosmic::widget::column::with_children(vec![
+                cosmic::iced::widget::Space::new()
+                    .height(Length::Fixed(model.top))
+                    .into(),
+                picker,
+            ])
+            .into()
+        } else {
+            picker
+        }
+    }
+
+    fn apply(model: &mut Model, message: Msg) {
+        match message {
+            Msg::Change(value) => model.value = value,
+            Msg::Select(name) => {
+                model.selected = Some(name);
+                model.value = name.to_string();
+                model.focused = false;
+            }
+            Msg::Open => model.focused = true,
+            Msg::Close => model.focused = false,
+        }
+    }
+
+    struct Picker(Driver<Model, Msg>);
+
+    impl Picker {
+        fn new(close_on_select: bool) -> Self {
+            Self(Driver::new(
+                Model {
+                    close_on_select,
+                    ..Model::default()
+                },
+                view,
+                apply,
+            ))
+        }
+
+        /// The input is the first focusable, and option rows follow it.
+        fn rect(&mut self, index: usize) -> Rectangle {
+            self.focusables()[index]
+        }
+
+        fn centre(rect: Rectangle) -> (f32, f32) {
+            (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+        }
+
+        fn click_input(&mut self) {
+            let at = Self::centre(self.rect(0));
+            self.click(at);
+        }
+
+        fn pick(&mut self, index: usize) {
+            let at = Self::centre(self.rect(index + 1));
+            self.click(at);
+        }
+    }
+
+    impl Deref for Picker {
+        type Target = Driver<Model, Msg>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl DerefMut for Picker {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.0
+        }
+    }
+
+    #[test]
+    fn click_reopens_dropdown_after_select() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        assert!(!d.model.focused, "picking an option closes the dropdown");
+
+        d.click_input();
+
+        assert!(d.model.focused, "clicking the input reopens the dropdown");
+    }
+
+    #[test]
+    fn select_all_replaces_the_picked_name() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        d.click_input();
+
+        d.select_all();
+        d.type_text("Mono");
+
+        assert_eq!(d.model.value, "Mono");
+    }
+
+    #[test]
+    fn dropdown_stays_inside_window_near_the_bottom() {
+        let mut d = Picker::new(false);
+        d.model.top = 300.0;
+        d.click_input();
+
+        let rows = d.focusables();
+
+        assert!(rows.len() > 1, "the dropdown is open");
+        for row in rows {
+            assert!(
+                row.y >= 0.0 && row.y + row.height <= SIZE.height,
+                "option row {row:?} is cut off by the window"
+            );
+        }
+    }
+
+    #[test]
+    fn context_menu_is_drawn_while_dropdown_is_open() {
+        let mut d = Picker::new(false);
+        d.click_input();
+        d.type_text("Ser");
+        let input = d.rect(0);
+        let at = Picker::centre(input);
+        let before = d.pixel(90, 120);
+
+        d.right_click((60.0, at.1));
+        let after = d.pixel(90, 120);
+
+        assert_ne!(
+            before, after,
+            "the context menu is hidden behind the dropdown"
+        );
+    }
+
+    #[test]
+    fn typing_after_select_edits_the_picked_name() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+
+        d.type_text("X");
+
+        assert_eq!(d.model.value, "Noto SerifX");
     }
 }

@@ -282,13 +282,14 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if let Some(on_open) = &self.on_open
-            && !self.focused
-            && is_press(event)
-            && cursor.is_over(layout.bounds())
-        {
-            shell.publish(on_open.clone());
-        }
+        reopen_on_press(
+            self.on_open.as_ref(),
+            self.focused,
+            event,
+            layout,
+            cursor,
+            shell,
+        );
         self.text_input.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -345,21 +346,49 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
             target: bounds + translation,
         }));
 
-        Some(match text_overlay {
-            Some(text_overlay) => {
-                overlay::Group::with_children(vec![dropdown, text_overlay]).overlay()
-            }
-            None => dropdown,
-        })
+        Some(stack_overlays(dropdown, text_overlay))
     }
 }
 
-fn is_press(event: &Event) -> bool {
-    matches!(
+/// Publishes `on_open` when the input is pressed while the dropdown is closed.
+///
+/// The text input only emits its own focus message when it gains focus. After
+/// an option is picked the input keeps its focus, so a press would not reopen
+/// the dropdown without this.
+pub(crate) fn reopen_on_press<Message: Clone>(
+    on_open: Option<&Message>,
+    focused: bool,
+    event: &Event,
+    layout: Layout<'_>,
+    cursor: mouse::Cursor,
+    shell: &mut Shell<'_, Message>,
+) {
+    let is_press = matches!(
         event,
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. })
-    )
+    );
+    if let Some(on_open) = on_open
+        && !focused
+        && is_press
+        && cursor.is_over(layout.bounds())
+    {
+        shell.publish(on_open.clone());
+    }
+}
+
+/// Draws the dropdown over the input's own overlay. That overlay is the input's
+/// context menu, which must stay on top of the dropdown.
+pub(crate) fn stack_overlays<'b, Message: 'b>(
+    dropdown: overlay::Element<'b, Message, Theme, Renderer>,
+    input_overlay: Option<overlay::Element<'b, Message, Theme, Renderer>>,
+) -> overlay::Element<'b, Message, Theme, Renderer> {
+    match input_overlay {
+        Some(input_overlay) => {
+            overlay::Group::with_children(vec![dropdown, input_overlay]).overlay()
+        }
+        None => dropdown,
+    }
 }
 
 // ─── Overlay ──────────────────────────────────────────────────────────────────
@@ -566,24 +595,17 @@ mod tests {
 
 #[cfg(test)]
 mod interaction_tests {
-    use cosmic::iced::Font;
-    use cosmic::iced::Point;
+    use std::ops::Deref;
+    use std::ops::DerefMut;
+
+    use cosmic::iced::Length;
     use cosmic::iced::Rectangle;
-    use cosmic::iced::Size;
-    use cosmic::iced::core::Pixels;
-    use cosmic::iced::core::clipboard;
-    use cosmic::iced::core::keyboard;
     use cosmic::iced::core::keyboard::key::Named;
-    use cosmic::iced::core::mouse;
-    use cosmic::iced::core::renderer::Headless;
-    use cosmic::iced::core::theme::Base;
-    use cosmic::iced::core::widget;
-    use cosmic::iced::runtime::UserInterface;
-    use cosmic::iced::runtime::user_interface::Cache;
 
     use super::*;
+    use crate::test_support::Driver;
+    use crate::test_support::SIZE;
 
-    const SIZE: Size = Size::new(400.0, 400.0);
     const INPUT_Y: f32 = 15.0;
 
     /// Centre y of the option row at `index` in the dropdown.
@@ -605,6 +627,7 @@ mod interaction_tests {
 
     #[derive(Default)]
     struct Model {
+        options: Vec<String>,
         value: String,
         focused: bool,
         close_on_select: bool,
@@ -622,8 +645,8 @@ mod interaction_tests {
         ]
     }
 
-    fn view<'a>(model: &'a Model, options: &'a [String]) -> Element<'a, Msg> {
-        let combo = ComboBox::new(options, "Choose or type…", &model.value, Msg::Change)
+    fn view(model: &Model) -> Element<'_, Msg> {
+        let combo = ComboBox::new(&model.options, "Choose or type…", &model.value, Msg::Change)
             .on_open(Msg::Open)
             .on_close(Msg::Close)
             .on_clear(Msg::Change(String::new()))
@@ -646,220 +669,61 @@ mod interaction_tests {
         }
     }
 
-    /// Option rows the dropdown lays out, in window coordinates.
-    #[derive(Default)]
-    struct Focusables(Vec<Rectangle>);
-
-    impl widget::Operation for Focusables {
-        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation<()>)) {
-            operate(self);
-        }
-
-        fn focusable(
-            &mut self,
-            _id: Option<&widget::Id>,
-            bounds: Rectangle,
-            _state: &mut dyn widget::operation::Focusable,
-        ) {
-            self.0.push(bounds);
+    fn apply(model: &mut Model, message: Msg) {
+        match message {
+            Msg::Change(value) => model.value = value,
+            Msg::Select(value) => {
+                model.value = value;
+                model.focused = false;
+            }
+            Msg::Open => model.focused = true,
+            Msg::Close => model.focused = false,
         }
     }
 
-    struct Noop;
+    struct Combo(Driver<Model, Msg>);
 
-    impl widget::Operation for Noop {
-        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation<()>)) {
-            operate(self);
-        }
-    }
-
-    /// Drives the combo box through a real `UserInterface`, feeding events,
-    /// applying the emitted messages to a model and rebuilding the view after
-    /// each event, as an application does.
-    struct Driver {
-        renderer: cosmic::Renderer,
-        cache: Option<Cache>,
-        options: Vec<String>,
-        model: Model,
-    }
-
-    impl Driver {
+    impl Combo {
         fn new(close_on_select: bool) -> Self {
-            cosmic_golden::init();
-            let renderer =
-                cosmic::iced::futures::executor::block_on(<cosmic::Renderer as Headless>::new(
-                    Font::default(),
-                    Pixels(16.0),
-                    Some("tiny-skia"),
-                ))
-                .expect("headless renderer");
-            Self {
-                renderer,
-                cache: None,
-                options: options(),
-                model: Model {
+            Self(Driver::new(
+                Model {
+                    options: options(),
                     close_on_select,
                     ..Model::default()
                 },
-            }
-        }
-
-        fn send(&mut self, event: Event, cursor: mouse::Cursor) {
-            let messages = {
-                let element = view(&self.model, &self.options);
-                let mut ui = UserInterface::build(
-                    element,
-                    SIZE,
-                    self.cache.take().unwrap_or_default(),
-                    &mut self.renderer,
-                );
-                let mut messages = Vec::new();
-                ui.update(
-                    std::slice::from_ref(&event),
-                    cursor,
-                    &mut self.renderer,
-                    &mut clipboard::Null,
-                    &mut messages,
-                );
-                self.cache = Some(ui.into_cache());
-                messages
-            };
-            for message in messages {
-                match message {
-                    Msg::Change(value) => self.model.value = value,
-                    Msg::Select(value) => {
-                        self.model.value = value;
-                        self.model.focused = false;
-                    }
-                    Msg::Open => self.model.focused = true,
-                    Msg::Close => self.model.focused = false,
-                }
-            }
-        }
-
-        fn press_and_release(&mut self, button: mouse::Button, at: (f32, f32)) {
-            let cursor = mouse::Cursor::Available(Point::new(at.0, at.1));
-            self.send(Event::Mouse(mouse::Event::ButtonPressed(button)), cursor);
-            self.send(Event::Mouse(mouse::Event::ButtonReleased(button)), cursor);
-        }
-
-        fn click(&mut self, at: (f32, f32)) {
-            self.press_and_release(mouse::Button::Left, at);
-        }
-
-        fn right_click(&mut self, at: (f32, f32)) {
-            self.press_and_release(mouse::Button::Right, at);
+                view,
+                apply,
+            ))
         }
 
         fn click_input(&mut self) {
-            self.click((100.0, self.model.top + INPUT_Y));
+            let y = self.model.top + INPUT_Y;
+            self.click((100.0, y));
         }
 
         fn pick(&mut self, index: usize) {
-            self.click((100.0, self.model.top + row_y(index)));
+            let y = self.model.top + row_y(index);
+            self.click((100.0, y));
         }
+    }
 
-        /// The focusable rectangles of the view as it is laid out now,
-        /// including the open dropdown's option rows.
-        fn focusables(&mut self) -> Vec<Rectangle> {
-            let element = view(&self.model, &self.options);
-            let mut ui = UserInterface::build(
-                element,
-                SIZE,
-                self.cache.take().unwrap_or_default(),
-                &mut self.renderer,
-            );
-            let mut focusables = Focusables::default();
-            ui.operate(&self.renderer, &mut focusables);
-            self.cache = Some(ui.into_cache());
-            focusables.0
+    impl Deref for Combo {
+        type Target = Driver<Model, Msg>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
         }
+    }
 
-        fn key(&mut self, key: keyboard::Key, text: Option<&str>, modifiers: keyboard::Modifiers) {
-            self.send(
-                Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: key.clone(),
-                    modified_key: key,
-                    physical_key: keyboard::key::Physical::Unidentified(
-                        keyboard::key::NativeCode::Unidentified,
-                    ),
-                    location: keyboard::Location::Standard,
-                    modifiers,
-                    text: text.map(Into::into),
-                    repeat: false,
-                }),
-                mouse::Cursor::Unavailable,
-            );
-        }
-
-        fn type_text(&mut self, text: &str) {
-            for c in text.chars() {
-                let key = keyboard::Key::Character(c.to_string().into());
-                self.key(key, Some(&c.to_string()), keyboard::Modifiers::default());
-            }
-        }
-
-        fn select_all(&mut self) {
-            let key = keyboard::Key::Character("a".into());
-            self.key(key, None, keyboard::Modifiers::COMMAND);
-        }
-
-        fn named(&mut self, named: Named) {
-            self.key(
-                keyboard::Key::Named(named),
-                None,
-                keyboard::Modifiers::default(),
-            );
-        }
-
-        /// The RGBA pixel at `(x, y)` of the view as it is drawn now, including
-        /// any open overlays.
-        fn pixel(&mut self, x: u32, y: u32) -> [u8; 4] {
-            let theme = cosmic::Theme::light();
-            let base = Base::base(&theme);
-            let rgba = {
-                let element = view(&self.model, &self.options);
-                let mut ui = UserInterface::build(
-                    element,
-                    SIZE,
-                    self.cache.take().unwrap_or_default(),
-                    &mut self.renderer,
-                );
-                ui.operate(&self.renderer, &mut Noop);
-                ui.draw(
-                    &mut self.renderer,
-                    &theme,
-                    &cosmic::iced::core::renderer::Style {
-                        icon_color: base.text_color,
-                        text_color: base.text_color,
-                        scale_factor: 1.0,
-                    },
-                    mouse::Cursor::Unavailable,
-                );
-                let rgba = self.renderer.screenshot(
-                    Size {
-                        width: SIZE.width as u32,
-                        height: SIZE.height as u32,
-                    },
-                    1.0,
-                    base.background_color,
-                );
-                self.cache = Some(ui.into_cache());
-                rgba
-            };
-            let index = (y as usize * SIZE.width as usize + x as usize) * 4;
-            [
-                rgba[index],
-                rgba[index + 1],
-                rgba[index + 2],
-                rgba[index + 3],
-            ]
+    impl DerefMut for Combo {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.0
         }
     }
 
     #[test]
     fn click_reopens_dropdown_after_select() {
-        let mut d = Driver::new(true);
+        let mut d = Combo::new(true);
         d.click_input();
         d.type_text("Em");
         d.pick(0);
@@ -872,7 +736,7 @@ mod interaction_tests {
 
     #[test]
     fn select_all_replaces_text_after_reopen() {
-        let mut d = Driver::new(true);
+        let mut d = Combo::new(true);
         d.click_input();
         d.type_text("Em");
         d.pick(0);
@@ -887,7 +751,7 @@ mod interaction_tests {
 
     #[test]
     fn typing_after_select_edits_the_picked_text() {
-        let mut d = Driver::new(true);
+        let mut d = Combo::new(true);
         d.click_input();
         d.type_text("Em");
         d.pick(0);
@@ -899,11 +763,11 @@ mod interaction_tests {
 
     #[test]
     fn dropdown_stays_inside_window_near_the_bottom() {
-        let mut d = Driver::new(false);
+        let mut d = Combo::new(false);
         d.model.top = 300.0;
         d.click_input();
 
-        let rows = d.focusables();
+        let rows: Vec<Rectangle> = d.focusables();
 
         assert!(rows.len() > 1, "the dropdown is open");
         for row in rows {
@@ -916,7 +780,7 @@ mod interaction_tests {
 
     #[test]
     fn context_menu_is_drawn_while_dropdown_is_open() {
-        let mut d = Driver::new(false);
+        let mut d = Combo::new(false);
         d.click_input();
         d.type_text("Em");
         let before = d.pixel(SELECT_ALL_POINT.0 as u32, SELECT_ALL_POINT.1 as u32);
@@ -933,7 +797,7 @@ mod interaction_tests {
     #[test]
     #[ignore = "libcosmic text_input unfocuses when a context menu item is pressed; needs an upstream fix"]
     fn context_menu_select_all_then_backspace_clears_value() {
-        let mut d = Driver::new(true);
+        let mut d = Combo::new(true);
         d.click_input();
         d.type_text("Em");
         d.pick(0);

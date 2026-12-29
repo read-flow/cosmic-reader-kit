@@ -3,6 +3,8 @@
 mod combo_box;
 mod font_picker;
 mod nav_tree;
+#[cfg(test)]
+mod test_support;
 
 pub use combo_box::ComboBox;
 pub use font_picker::FontPicker;

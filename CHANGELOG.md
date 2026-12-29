@@ -10,6 +10,12 @@ All notable changes to this repository are documented here. Format follows
 - `ComboBox` reopens its dropdown when the input is pressed after an option was picked. The input kept its internal focus after a pick, so the press emitted no `on_open` and the dropdown stayed closed.
 - `ComboBox` and `FontPicker` open their dropdown above the input when there is more room above than below, instead of being cut off by the bottom of the window.
 - `ComboBox` draws the input's context menu while the dropdown is open. The dropdown replaced the menu, so right-click appeared to do nothing and the next click was swallowed.
+- `FontPicker` reopens its dropdown when the input is pressed after a pick, and draws the input's context menu on top of the dropdown, like `ComboBox`.
+- `FontPicker` shows the text it edits. Previously it displayed the confirmed selection while the input was unfocused, so typed text was applied to a string the user could not see.
+
+### Changed
+
+- `FontPicker` treats `value` as the text being edited, and applications set it to a font's name when the user picks that font. Previously the widget displayed `selected` while unfocused and `value` stayed as whatever filter text was left. On startup with no selection, set `value` to an empty string, or to the font name to show it as picked.
 
 ## [0.2.0] - 2026-12-29
 
