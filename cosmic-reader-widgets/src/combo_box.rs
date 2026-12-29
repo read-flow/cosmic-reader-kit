@@ -342,8 +342,7 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         let dropdown = overlay::Element::new(Box::new(DropdownOverlay {
             content: &mut self.dropdown,
             tree: &mut dropdown_trees[0],
-            position: Point::new(bounds.x, bounds.y + bounds.height) + translation,
-            width: bounds.width,
+            target: bounds + translation,
         }));
 
         Some(match text_overlay {
@@ -368,22 +367,37 @@ fn is_press(event: &Event) -> bool {
 pub(crate) struct DropdownOverlay<'a, 'b, Message> {
     pub(crate) content: &'b mut Element<'a, Message>,
     pub(crate) tree: &'b mut Tree,
-    pub(crate) position: Point,
-    pub(crate) width: f32,
+    /// The text input the dropdown belongs to, in window coordinates.
+    pub(crate) target: Rectangle,
 }
 
 impl<'a, 'b, Message: Clone + 'static> overlay::Overlay<Message, Theme, Renderer>
     for DropdownOverlay<'a, 'b, Message>
 {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        let target = self.target;
+        let space_below = (bounds.height - target.y - target.height).max(0.0);
+        let space_above = target.y.max(0.0);
+        let opens_below = space_below > space_above;
+        let space = if opens_below {
+            space_below
+        } else {
+            space_above
+        };
+
         // Constrain popup to exactly the text input's pixel width.
         let limits =
-            layout::Limits::new(Size::ZERO, Size::new(self.width, bounds.height)).width(self.width);
+            layout::Limits::new(Size::ZERO, Size::new(target.width, space)).width(target.width);
         let node = self
             .content
             .as_widget_mut()
             .layout(self.tree, renderer, &limits);
-        node.move_to(self.position)
+        let y = if opens_below {
+            target.y + target.height
+        } else {
+            target.y - node.size().height
+        };
+        node.move_to(Point::new(target.x, y))
     }
 
     fn draw(
@@ -554,6 +568,7 @@ mod tests {
 mod interaction_tests {
     use cosmic::iced::Font;
     use cosmic::iced::Point;
+    use cosmic::iced::Rectangle;
     use cosmic::iced::Size;
     use cosmic::iced::core::Pixels;
     use cosmic::iced::core::clipboard;
@@ -593,6 +608,8 @@ mod interaction_tests {
         value: String,
         focused: bool,
         close_on_select: bool,
+        /// Space above the combo box, which moves it down the window.
+        top: f32,
     }
 
     fn options() -> Vec<String> {
@@ -611,10 +628,40 @@ mod interaction_tests {
             .on_close(Msg::Close)
             .on_clear(Msg::Change(String::new()))
             .focused(model.focused);
-        if model.close_on_select {
+        let combo = if model.close_on_select {
             combo.on_select(Msg::Select).view()
         } else {
             combo.view()
+        };
+        if model.top > 0.0 {
+            cosmic::widget::column::with_children(vec![
+                cosmic::iced::widget::Space::new()
+                    .height(Length::Fixed(model.top))
+                    .into(),
+                combo,
+            ])
+            .into()
+        } else {
+            combo
+        }
+    }
+
+    /// Option rows the dropdown lays out, in window coordinates.
+    #[derive(Default)]
+    struct Focusables(Vec<Rectangle>);
+
+    impl widget::Operation for Focusables {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation<()>)) {
+            operate(self);
+        }
+
+        fn focusable(
+            &mut self,
+            _id: Option<&widget::Id>,
+            bounds: Rectangle,
+            _state: &mut dyn widget::operation::Focusable,
+        ) {
+            self.0.push(bounds);
         }
     }
 
@@ -705,11 +752,27 @@ mod interaction_tests {
         }
 
         fn click_input(&mut self) {
-            self.click((100.0, INPUT_Y));
+            self.click((100.0, self.model.top + INPUT_Y));
         }
 
         fn pick(&mut self, index: usize) {
-            self.click((100.0, row_y(index)));
+            self.click((100.0, self.model.top + row_y(index)));
+        }
+
+        /// The focusable rectangles of the view as it is laid out now,
+        /// including the open dropdown's option rows.
+        fn focusables(&mut self) -> Vec<Rectangle> {
+            let element = view(&self.model, &self.options);
+            let mut ui = UserInterface::build(
+                element,
+                SIZE,
+                self.cache.take().unwrap_or_default(),
+                &mut self.renderer,
+            );
+            let mut focusables = Focusables::default();
+            ui.operate(&self.renderer, &mut focusables);
+            self.cache = Some(ui.into_cache());
+            focusables.0
         }
 
         fn key(&mut self, key: keyboard::Key, text: Option<&str>, modifiers: keyboard::Modifiers) {
@@ -832,6 +895,23 @@ mod interaction_tests {
         d.type_text("X");
 
         assert_eq!(d.model.value, "EmmaX");
+    }
+
+    #[test]
+    fn dropdown_stays_inside_window_near_the_bottom() {
+        let mut d = Driver::new(false);
+        d.model.top = 300.0;
+        d.click_input();
+
+        let rows = d.focusables();
+
+        assert!(rows.len() > 1, "the dropdown is open");
+        for row in rows {
+            assert!(
+                row.y >= 0.0 && row.y + row.height <= SIZE.height,
+                "option row {row:?} is cut off by the window"
+            );
+        }
     }
 
     #[test]

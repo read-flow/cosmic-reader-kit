@@ -5,7 +5,6 @@ use cosmic::Element;
 use cosmic::Renderer;
 use cosmic::Theme;
 use cosmic::iced::Length;
-use cosmic::iced::Point;
 use cosmic::iced::Rectangle;
 use cosmic::iced::Size;
 use cosmic::iced::Vector;
@@ -351,8 +350,7 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         Some(overlay::Element::new(Box::new(DropdownOverlay {
             content: &mut self.dropdown,
             tree: &mut tree.children[1],
-            position: Point::new(bounds.x, bounds.y + bounds.height) + translation,
-            width: bounds.width,
+            target: bounds + translation,
         })))
     }
 }
