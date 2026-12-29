@@ -3,6 +3,13 @@
 All notable changes to this repository are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- `ComboBox` reopens its dropdown when the input is pressed after an option was picked. The input kept its internal focus after a pick, so the press emitted no `on_open` and the dropdown stayed closed.
+- `ComboBox` draws the input's context menu while the dropdown is open. The dropdown replaced the menu, so right-click appeared to do nothing and the next click was swallowed.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

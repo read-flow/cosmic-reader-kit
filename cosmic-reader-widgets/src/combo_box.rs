@@ -5,6 +5,7 @@ use cosmic::Element;
 use cosmic::Renderer;
 use cosmic::Theme;
 use cosmic::iced::Background;
+use cosmic::iced::Event;
 use cosmic::iced::Length;
 use cosmic::iced::Point;
 use cosmic::iced::Rectangle;
@@ -19,6 +20,7 @@ use cosmic::iced::advanced::mouse;
 use cosmic::iced::advanced::overlay;
 use cosmic::iced::advanced::renderer;
 use cosmic::iced::advanced::widget::Tree;
+use cosmic::iced::touch;
 use cosmic::theme;
 use cosmic::widget;
 use cosmic::widget::button;
@@ -72,7 +74,9 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
         self
     }
 
-    /// Message emitted when the text input gains focus.
+    /// Message emitted when the input is pressed while the dropdown is not
+    /// [`focused`](Self::focused), so a press reopens it even when the input
+    /// kept its internal focus after a selection.
     pub fn on_open(mut self, msg: Message) -> Self {
         self.on_open = Some(msg);
         self
@@ -141,9 +145,6 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
             .on_input(on_change)
             .width(Length::Fill);
 
-        if let Some(msg) = self.on_open {
-            input = input.on_focus(msg);
-        }
         if let Some(msg) = on_close.clone() {
             input = input.on_unfocus(msg);
         }
@@ -192,6 +193,8 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
             text_input: input.into(),
             dropdown,
             has_overlay,
+            on_open: self.on_open,
+            focused: self.focused,
             width: self.width,
         })
     }
@@ -203,6 +206,8 @@ struct ComboBoxWidget<'a, Message> {
     text_input: Element<'a, Message>,
     dropdown: Element<'a, Message>,
     has_overlay: bool,
+    on_open: Option<Message>,
+    focused: bool,
     width: Length,
 }
 
@@ -277,6 +282,13 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if let Some(on_open) = &self.on_open
+            && !self.focused
+            && is_press(event)
+            && cursor.is_over(layout.bounds())
+        {
+            shell.publish(on_open.clone());
+        }
         self.text_input.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -314,24 +326,41 @@ impl<'a, Message: Clone + 'static> Widget<Message, Theme, Renderer>
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let bounds = layout.bounds();
+        let (text_trees, dropdown_trees) = tree.children.split_at_mut(1);
+        let text_overlay = self.text_input.as_widget_mut().overlay(
+            &mut text_trees[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        );
         if !self.has_overlay {
-            return self.text_input.as_widget_mut().overlay(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                viewport,
-                translation,
-            );
+            return text_overlay;
         }
 
-        let bounds = layout.bounds();
-        Some(overlay::Element::new(Box::new(DropdownOverlay {
+        let dropdown = overlay::Element::new(Box::new(DropdownOverlay {
             content: &mut self.dropdown,
-            tree: &mut tree.children[1],
+            tree: &mut dropdown_trees[0],
             position: Point::new(bounds.x, bounds.y + bounds.height) + translation,
             width: bounds.width,
-        })))
+        }));
+
+        Some(match text_overlay {
+            Some(text_overlay) => {
+                overlay::Group::with_children(vec![dropdown, text_overlay]).overlay()
+            }
+            None => dropdown,
+        })
     }
+}
+
+fn is_press(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. })
+    )
 }
 
 // ─── Overlay ──────────────────────────────────────────────────────────────────
@@ -518,5 +547,321 @@ mod tests {
         ComboBox::new(&opts, "Choose or type…", "xyz", |s| s)
             .focused(true)
             .view()
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use cosmic::iced::Font;
+    use cosmic::iced::Point;
+    use cosmic::iced::Size;
+    use cosmic::iced::core::Pixels;
+    use cosmic::iced::core::clipboard;
+    use cosmic::iced::core::keyboard;
+    use cosmic::iced::core::keyboard::key::Named;
+    use cosmic::iced::core::mouse;
+    use cosmic::iced::core::renderer::Headless;
+    use cosmic::iced::core::theme::Base;
+    use cosmic::iced::core::widget;
+    use cosmic::iced::runtime::UserInterface;
+    use cosmic::iced::runtime::user_interface::Cache;
+
+    use super::*;
+
+    const SIZE: Size = Size::new(400.0, 400.0);
+    const INPUT_Y: f32 = 15.0;
+
+    /// Centre y of the option row at `index` in the dropdown.
+    fn row_y(index: usize) -> f32 {
+        38.4 + 40.4 * index as f32 + 20.0
+    }
+
+    /// Where the open context menu's "Select All" item is drawn after a
+    /// right-click at the input.
+    const SELECT_ALL_POINT: (f32, f32) = (150.0, 140.0);
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Msg {
+        Change(String),
+        Select(String),
+        Open,
+        Close,
+    }
+
+    #[derive(Default)]
+    struct Model {
+        value: String,
+        focused: bool,
+        close_on_select: bool,
+    }
+
+    fn options() -> Vec<String> {
+        vec![
+            "Pride and Prejudice".into(),
+            "Persuasion".into(),
+            "Emma".into(),
+            "Sense and Sensibility".into(),
+            "Northanger Abbey".into(),
+        ]
+    }
+
+    fn view<'a>(model: &'a Model, options: &'a [String]) -> Element<'a, Msg> {
+        let combo = ComboBox::new(options, "Choose or type…", &model.value, Msg::Change)
+            .on_open(Msg::Open)
+            .on_close(Msg::Close)
+            .on_clear(Msg::Change(String::new()))
+            .focused(model.focused);
+        if model.close_on_select {
+            combo.on_select(Msg::Select).view()
+        } else {
+            combo.view()
+        }
+    }
+
+    struct Noop;
+
+    impl widget::Operation for Noop {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation<()>)) {
+            operate(self);
+        }
+    }
+
+    /// Drives the combo box through a real `UserInterface`, feeding events,
+    /// applying the emitted messages to a model and rebuilding the view after
+    /// each event, as an application does.
+    struct Driver {
+        renderer: cosmic::Renderer,
+        cache: Option<Cache>,
+        options: Vec<String>,
+        model: Model,
+    }
+
+    impl Driver {
+        fn new(close_on_select: bool) -> Self {
+            cosmic_golden::init();
+            let renderer =
+                cosmic::iced::futures::executor::block_on(<cosmic::Renderer as Headless>::new(
+                    Font::default(),
+                    Pixels(16.0),
+                    Some("tiny-skia"),
+                ))
+                .expect("headless renderer");
+            Self {
+                renderer,
+                cache: None,
+                options: options(),
+                model: Model {
+                    close_on_select,
+                    ..Model::default()
+                },
+            }
+        }
+
+        fn send(&mut self, event: Event, cursor: mouse::Cursor) {
+            let messages = {
+                let element = view(&self.model, &self.options);
+                let mut ui = UserInterface::build(
+                    element,
+                    SIZE,
+                    self.cache.take().unwrap_or_default(),
+                    &mut self.renderer,
+                );
+                let mut messages = Vec::new();
+                ui.update(
+                    std::slice::from_ref(&event),
+                    cursor,
+                    &mut self.renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
+                self.cache = Some(ui.into_cache());
+                messages
+            };
+            for message in messages {
+                match message {
+                    Msg::Change(value) => self.model.value = value,
+                    Msg::Select(value) => {
+                        self.model.value = value;
+                        self.model.focused = false;
+                    }
+                    Msg::Open => self.model.focused = true,
+                    Msg::Close => self.model.focused = false,
+                }
+            }
+        }
+
+        fn press_and_release(&mut self, button: mouse::Button, at: (f32, f32)) {
+            let cursor = mouse::Cursor::Available(Point::new(at.0, at.1));
+            self.send(Event::Mouse(mouse::Event::ButtonPressed(button)), cursor);
+            self.send(Event::Mouse(mouse::Event::ButtonReleased(button)), cursor);
+        }
+
+        fn click(&mut self, at: (f32, f32)) {
+            self.press_and_release(mouse::Button::Left, at);
+        }
+
+        fn right_click(&mut self, at: (f32, f32)) {
+            self.press_and_release(mouse::Button::Right, at);
+        }
+
+        fn click_input(&mut self) {
+            self.click((100.0, INPUT_Y));
+        }
+
+        fn pick(&mut self, index: usize) {
+            self.click((100.0, row_y(index)));
+        }
+
+        fn key(&mut self, key: keyboard::Key, text: Option<&str>, modifiers: keyboard::Modifiers) {
+            self.send(
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: key.clone(),
+                    modified_key: key,
+                    physical_key: keyboard::key::Physical::Unidentified(
+                        keyboard::key::NativeCode::Unidentified,
+                    ),
+                    location: keyboard::Location::Standard,
+                    modifiers,
+                    text: text.map(Into::into),
+                    repeat: false,
+                }),
+                mouse::Cursor::Unavailable,
+            );
+        }
+
+        fn type_text(&mut self, text: &str) {
+            for c in text.chars() {
+                let key = keyboard::Key::Character(c.to_string().into());
+                self.key(key, Some(&c.to_string()), keyboard::Modifiers::default());
+            }
+        }
+
+        fn select_all(&mut self) {
+            let key = keyboard::Key::Character("a".into());
+            self.key(key, None, keyboard::Modifiers::COMMAND);
+        }
+
+        fn named(&mut self, named: Named) {
+            self.key(
+                keyboard::Key::Named(named),
+                None,
+                keyboard::Modifiers::default(),
+            );
+        }
+
+        /// The RGBA pixel at `(x, y)` of the view as it is drawn now, including
+        /// any open overlays.
+        fn pixel(&mut self, x: u32, y: u32) -> [u8; 4] {
+            let theme = cosmic::Theme::light();
+            let base = Base::base(&theme);
+            let rgba = {
+                let element = view(&self.model, &self.options);
+                let mut ui = UserInterface::build(
+                    element,
+                    SIZE,
+                    self.cache.take().unwrap_or_default(),
+                    &mut self.renderer,
+                );
+                ui.operate(&self.renderer, &mut Noop);
+                ui.draw(
+                    &mut self.renderer,
+                    &theme,
+                    &cosmic::iced::core::renderer::Style {
+                        icon_color: base.text_color,
+                        text_color: base.text_color,
+                        scale_factor: 1.0,
+                    },
+                    mouse::Cursor::Unavailable,
+                );
+                let rgba = self.renderer.screenshot(
+                    Size {
+                        width: SIZE.width as u32,
+                        height: SIZE.height as u32,
+                    },
+                    1.0,
+                    base.background_color,
+                );
+                self.cache = Some(ui.into_cache());
+                rgba
+            };
+            let index = (y as usize * SIZE.width as usize + x as usize) * 4;
+            [
+                rgba[index],
+                rgba[index + 1],
+                rgba[index + 2],
+                rgba[index + 3],
+            ]
+        }
+    }
+
+    #[test]
+    fn click_reopens_dropdown_after_select() {
+        let mut d = Driver::new(true);
+        d.click_input();
+        d.type_text("Em");
+        d.pick(0);
+        assert!(!d.model.focused, "picking an option closes the dropdown");
+
+        d.click_input();
+
+        assert!(d.model.focused, "clicking the input reopens the dropdown");
+    }
+
+    #[test]
+    fn select_all_replaces_text_after_reopen() {
+        let mut d = Driver::new(true);
+        d.click_input();
+        d.type_text("Em");
+        d.pick(0);
+        d.click_input();
+
+        d.select_all();
+        d.type_text("X");
+
+        assert_eq!(d.model.value, "X");
+        assert!(d.model.focused);
+    }
+
+    #[test]
+    fn typing_after_select_edits_the_picked_text() {
+        let mut d = Driver::new(true);
+        d.click_input();
+        d.type_text("Em");
+        d.pick(0);
+
+        d.type_text("X");
+
+        assert_eq!(d.model.value, "EmmaX");
+    }
+
+    #[test]
+    fn context_menu_is_drawn_while_dropdown_is_open() {
+        let mut d = Driver::new(false);
+        d.click_input();
+        d.type_text("Em");
+        let before = d.pixel(SELECT_ALL_POINT.0 as u32, SELECT_ALL_POINT.1 as u32);
+
+        d.right_click((100.0, INPUT_Y));
+        let after = d.pixel(SELECT_ALL_POINT.0 as u32, SELECT_ALL_POINT.1 as u32);
+
+        assert_ne!(
+            before, after,
+            "the context menu is hidden behind the dropdown"
+        );
+    }
+
+    #[test]
+    #[ignore = "libcosmic text_input unfocuses when a context menu item is pressed; needs an upstream fix"]
+    fn context_menu_select_all_then_backspace_clears_value() {
+        let mut d = Driver::new(true);
+        d.click_input();
+        d.type_text("Em");
+        d.pick(0);
+        d.right_click((100.0, INPUT_Y));
+        d.click(SELECT_ALL_POINT);
+
+        d.named(Named::Backspace);
+
+        assert_eq!(d.model.value, "");
     }
 }
