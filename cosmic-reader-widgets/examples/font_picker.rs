@@ -142,8 +142,9 @@ fn installed_fonts() -> Vec<&'static str> {
     families.dedup();
     families
         .into_iter()
-        // Bitmap fonts crash the text shaper (swash 0.2.11) when their name
-        // is drawn in the font itself, which the picker does.
+        // Bitmap-only fonts lack the metric tables the text shaper (swash
+        // 0.2.11) reads. Debug builds panic when the picker draws their names
+        // in the font itself; release builds draw them with zero-width glyphs.
         .filter(|name| !name.contains("Bitmap"))
         .map(|name| &*Box::leak(name.into_boxed_str()))
         .collect()
