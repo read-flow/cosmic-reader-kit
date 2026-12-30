@@ -45,6 +45,21 @@ pub struct BlockMeasurer {
     renderer: Option<cosmic::Renderer>,
 }
 
+/// The bounds of the first container laid out.
+struct RootBounds(Option<Rectangle>);
+
+impl Operation<()> for RootBounds {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+        if self.0.is_none() {
+            operate(self);
+        }
+    }
+
+    fn container(&mut self, _id: Option<&Id>, bounds: Rectangle) {
+        self.0.get_or_insert(bounds);
+    }
+}
+
 impl BlockMeasurer {
     /// Height `element` is laid out with when it is `width` pixels wide and
     /// may grow as tall as it needs.
@@ -55,21 +70,6 @@ impl BlockMeasurer {
         if element.as_widget().size_hint().is_void() {
             return 0.0;
         }
-
-        struct RootBounds(Option<Rectangle>);
-
-        impl Operation<()> for RootBounds {
-            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
-                if self.0.is_none() {
-                    operate(self);
-                }
-            }
-
-            fn container(&mut self, _id: Option<&Id>, bounds: Rectangle) {
-                self.0.get_or_insert(bounds);
-            }
-        }
-
         let renderer = self.renderer.get_or_insert_with(headless_renderer);
         let mut root = RootBounds(None);
         lay_out(
@@ -79,6 +79,27 @@ impl BlockMeasurer {
             &mut root,
         );
         root.0.map_or(0.0, |bounds| bounds.height)
+    }
+
+    /// The width `element` is laid out with when it may be as wide as it
+    /// needs, so a column can be sized to its content.
+    ///
+    /// An element with a void size hint measures 0.
+    pub fn natural_width(&mut self, element: Element<'_, RenderMessage>) -> f32 {
+        if element.as_widget().size_hint().is_void() {
+            return 0.0;
+        }
+        let renderer = self.renderer.get_or_insert_with(headless_renderer);
+        let mut root = RootBounds(None);
+        lay_out(
+            renderer,
+            widget::container(element)
+                .width(cosmic::iced::Length::Shrink)
+                .into(),
+            Size::new(1_000_000.0, 1_000_000.0),
+            &mut root,
+        );
+        root.0.map_or(0.0, |bounds| bounds.width)
     }
 }
 

@@ -1019,6 +1019,45 @@ pub fn render_table_rows<'a>(
     widget::container(col).width(Length::Fill).into()
 }
 
+/// The spans a table cell draws with: its own spans styled for `ctx`, or a
+/// single span of its plain text, with header cells forced bold.
+pub(crate) fn cell_spans<'a>(
+    cell: &'a TableCell,
+    ctx: &RenderContext<'_>,
+) -> Vec<Span<'a, RenderMessage>> {
+    let font_size = ctx.font_size;
+    if !cell.spans.is_empty() {
+        cell.spans
+            .iter()
+            .map(|s| {
+                let mut sp = styled_span(s, &ctx.fonts, FontStyle::Regular, font_size);
+                // Force bold for header cells whose spans aren't already bold.
+                if cell.is_header && !s.style.bold {
+                    let font = sp.font.unwrap_or_default();
+                    sp = sp.font(Font {
+                        weight: font::Weight::Bold,
+                        ..font
+                    });
+                }
+                sp
+            })
+            .collect()
+    } else if !cell.text.is_empty() {
+        let mut s = span(cell.text.as_str());
+        if cell.is_header {
+            s = s.font(Font {
+                weight: font::Weight::Bold,
+                ..ctx.fonts.font(FontStyle::Regular)
+            });
+        } else {
+            s = s.font(ctx.fonts.font(FontStyle::Regular));
+        }
+        vec![s]
+    } else {
+        vec![]
+    }
+}
+
 /// Draw table row `row` below `divider`, its header cells in bold.
 pub fn render_table_row<'a>(
     row: &'a [TableCell],
@@ -1059,37 +1098,7 @@ pub fn render_table_row<'a>(
             );
             continue;
         }
-        let cell_spans: Vec<cosmic::iced::widget::text::Span<'_, RenderMessage>> =
-            if !cell.spans.is_empty() {
-                cell.spans
-                    .iter()
-                    .map(|s| {
-                        let mut sp = styled_span(s, &ctx.fonts, FontStyle::Regular, font_size);
-                        // Force bold for header cells whose spans aren't already bold.
-                        if cell.is_header && !s.style.bold {
-                            let font = sp.font.unwrap_or_default();
-                            sp = sp.font(Font {
-                                weight: font::Weight::Bold,
-                                ..font
-                            });
-                        }
-                        sp
-                    })
-                    .collect()
-            } else if !cell.text.is_empty() {
-                let mut s = span(cell.text.as_str());
-                if cell.is_header {
-                    s = s.font(Font {
-                        weight: font::Weight::Bold,
-                        ..ctx.fonts.font(FontStyle::Regular)
-                    });
-                } else {
-                    s = s.font(ctx.fonts.font(FontStyle::Regular));
-                }
-                vec![s]
-            } else {
-                vec![]
-            };
+        let cell_spans = cell_spans(cell, ctx);
 
         let cell_content: Element<'_, RenderMessage> = if !cell_spans.is_empty() {
             rich_text(cell_spans)
@@ -1496,7 +1505,7 @@ pub fn render_partial_list<'a>(
     col.into()
 }
 
-fn styled_span<'a>(
+pub(crate) fn styled_span<'a>(
     ts: &'a TextSpan,
     fonts: &FontSettings,
     style: FontStyle,

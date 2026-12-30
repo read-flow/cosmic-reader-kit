@@ -12,10 +12,12 @@ pub mod measure;
 pub mod page_view;
 pub mod pagination;
 pub mod render;
+pub mod table_layout;
 
 use std::collections::HashMap;
 
 pub use content::BlockStyle;
+pub use content::ColumnHint;
 pub use content::ContentBlock;
 pub use content::InlineImage;
 pub use content::InlineStyle;
