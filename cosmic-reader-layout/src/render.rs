@@ -1923,8 +1923,8 @@ mod table_tests {
         }
     }
 
-    /// The table both golden tests draw: they differ only in the column
-    /// hints, so the rows live here, defined once.
+    /// The table the golden tests draw: each test varies one axis (the column
+    /// hints, or where the headers are), so the rows live here, defined once.
     fn table_rows() -> Vec<Vec<TableCell>> {
         vec![
             vec![
@@ -1954,6 +1954,20 @@ mod table_tests {
                 ),
             ],
         ]
+    }
+
+    /// `rows` with a row label down the first column: every row's first cell
+    /// becomes a header cell.
+    fn with_row_labels(rows: &[Vec<TableCell>]) -> Vec<Vec<TableCell>> {
+        rows.iter()
+            .map(|row| {
+                let mut labelled = row.clone();
+                if let Some(first) = labelled.first_mut() {
+                    first.is_header = true;
+                }
+                labelled
+            })
+            .collect()
     }
 
     #[test]
@@ -2044,6 +2058,32 @@ mod table_tests {
         let ctx = ctx(600.0);
         let block = ContentBlock::Table {
             rows: table_rows(),
+            columns: vec![ColumnHint::Auto; 3],
+        };
+        ctx.render_block(&block, BlockHighlight::None)
+    }
+
+    /// A table whose only header cells are the row labels running down the
+    /// first column: no header row, so nothing repeats across pages and no
+    /// heavy divider marks a body boundary.
+    #[golden_test(600, 200)]
+    fn table_with_header_column() -> Element<'_, RenderMessage> {
+        let ctx = ctx(600.0);
+        let block = ContentBlock::Table {
+            rows: with_row_labels(&table_rows()[1..]),
+            columns: vec![ColumnHint::Auto; 3],
+        };
+        ctx.render_block(&block, BlockHighlight::None)
+    }
+
+    /// A table with headers in both the first row and the first column: the
+    /// header row is the table's repeating header, and the heavy divider
+    /// still marks the body below it even though body rows carry labels.
+    #[golden_test(600, 260)]
+    fn table_with_header_row_and_column() -> Element<'_, RenderMessage> {
+        let ctx = ctx(600.0);
+        let block = ContentBlock::Table {
+            rows: with_row_labels(&table_rows()),
             columns: vec![ColumnHint::Auto; 3],
         };
         ctx.render_block(&block, BlockHighlight::None)
