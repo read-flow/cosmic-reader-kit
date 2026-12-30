@@ -3,6 +3,12 @@
 All notable changes to this repository are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** `PageView` has a `block_spacing` field: the pixel gap drawn between the blocks of a page, and the gap pagination measures with. Struct literals that build a `PageView` need the field. The gap between the two papers of a spread is unchanged. Previously blocks were spaced by the theme's `space_xxs`.
+
 ## [0.4.0] - 2026-12-30
 
 ### Changed

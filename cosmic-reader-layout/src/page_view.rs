@@ -62,6 +62,7 @@ pub struct PageView<'a> {
     pub current_page: usize,
     pub pending_anchor: Option<PageAnchor>,
     pub page_margin: f32,
+    pub block_spacing: u16,
     pub spread: DualPageMode,
     pub viewport_size: &'a Cell<(f32, f32)>,
     pub page_area: &'a Cell<(f32, f32)>,
@@ -80,6 +81,7 @@ impl<'a> PageView<'a> {
             current_page,
             pending_anchor,
             page_margin,
+            block_spacing,
             spread,
             viewport_size,
             page_area,
@@ -124,7 +126,7 @@ impl<'a> PageView<'a> {
                             blocks,
                             ch,
                             cw,
-                            space_xxs as f32,
+                            block_spacing as f32,
                             &context_for(ch, cw),
                             &mut measurer.borrow_mut(),
                         );
@@ -146,7 +148,9 @@ impl<'a> PageView<'a> {
                 let make_paper = |page_idx: usize| -> Element<'_, PageViewMessage> {
                     let page_range = layout.pages.get(page_idx);
 
-                    let mut column = widget::Column::new().spacing(space_xxs).width(Length::Fill);
+                    let mut column = widget::Column::new()
+                        .spacing(block_spacing)
+                        .width(Length::Fill);
                     if let Some(range) = page_range {
                         let block_count = range.end - range.start;
                         for (i, block) in blocks[range.start..range.end].iter().enumerate() {
