@@ -26,18 +26,49 @@ use cosmic::widget;
 use cosmic::widget::button;
 
 /// A combo-box that combines a free-form text input with a floating overlay
-/// list of predefined options.  The overlay is only shown while the input has
-/// focus (controlled externally via `.focused()`).  The dropdown is drawn on
-/// top of surrounding content and is constrained to the exact width of the
-/// text input.
+/// list of options. The overlay is only shown while the input has focus
+/// (controlled externally via `.focused()`). The dropdown is drawn on top of
+/// surrounding content and is constrained to the exact width of the text
+/// input.
 ///
-/// Focus lifecycle messages (`on_open` / `on_close`) let the caller track
-/// focus state.  `on_select` fires when a listed option is clicked; it
-/// defaults to the `on_change` callback when not set.
+/// The input shows `value`. The list shows every option, unless a
+/// [`query`](Self::query) is set: then it shows only the options that contain
+/// the query, case-insensitively. When no query is set, the option equal to
+/// `value` is highlighted, so the current choice stays visible when the
+/// dropdown reopens.
+///
+/// # Integrating
+///
+/// The application owns the state. Keep `value` and `query` in the model and
+/// update them from the messages:
+///
+/// | Message | Model update |
+/// |---|---|
+/// | `on_change(text)` | `value = text`, `query = Some(text)` |
+/// | `on_select(option)` | `value = option`, `query = None`, dropdown closed |
+/// | `on_open` | `query = None`, dropdown open |
+/// | `on_close` | `query = None`, dropdown closed |
+/// | `on_clear` | `value = ""`, `query = Some("")` |
+///
+/// ```rust,ignore
+/// ComboBox::new(&model.options, "Choose or type…", &model.value, Msg::Change)
+///     .query(model.query.as_deref())
+///     .on_select(Msg::Select)
+///     .on_open(Msg::Open)
+///     .on_close(Msg::Close)
+///     .on_clear(Msg::Clear)
+///     .focused(model.open)
+///     .view()
+/// ```
+///
+/// `on_select` fires when a listed option is clicked; it defaults to the
+/// `on_change` callback when not set. Focus lifecycle messages (`on_open` and
+/// `on_close`) let the application track the dropdown's state.
 pub struct ComboBox<'a, Message> {
     options: &'a [String],
     placeholder: String,
     value: &'a str,
+    query: Option<&'a str>,
     on_change: Box<dyn Fn(String) -> Message + 'a>,
     on_select: Option<Box<dyn Fn(String) -> Message + 'a>>,
     on_open: Option<Message>,
@@ -58,6 +89,7 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
             options,
             placeholder: placeholder.into(),
             value,
+            query: None,
             on_change: Box::new(on_change),
             on_select: None,
             on_open: None,
@@ -95,6 +127,13 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
         self
     }
 
+    /// The text the list is filtered by, usually the text being typed. `None`
+    /// shows every option and highlights the option equal to `value`.
+    pub fn query(mut self, query: Option<&'a str>) -> Self {
+        self.query = query;
+        self
+    }
+
     /// Controls whether the option overlay is currently shown.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
@@ -113,14 +152,15 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
             ..
         } = theme::active().cosmic().spacing;
 
-        let lower = self.value.to_lowercase();
-        let visible: Vec<&String> = if self.value.is_empty() {
-            self.options.iter().collect()
-        } else {
-            self.options
-                .iter()
-                .filter(|o| o.to_lowercase().contains(&lower))
-                .collect()
+        let visible: Vec<&String> = match self.query {
+            None => self.options.iter().collect(),
+            Some(query) => {
+                let lower = query.to_lowercase();
+                self.options
+                    .iter()
+                    .filter(|o| o.to_lowercase().contains(&lower))
+                    .collect()
+            }
         };
 
         // Pre-compute option messages before moving on_change into text-input.
@@ -164,17 +204,19 @@ impl<'a, Message: Clone + 'static> ComboBox<'a, Message> {
         // Build the dropdown element — width is set to Fill here but will be
         // replaced by the actual pixel width of the text input in the overlay
         // layout pass (see DropdownOverlay::layout).
+        let highlight = self.query.is_none();
         let rows: Vec<Element<'a, Message>> = option_messages
             .into_iter()
             .map(|(label, msg)| {
+                let selected = highlight && label == self.value;
                 button::custom(
-                    widget::text(label)
+                    widget::text(label.clone())
                         .apply(widget::container)
                         // .padding([space_xxs, space_xs])
                         .padding([space_xxxs, space_xs])
                         .width(Length::Fill),
                 )
-                .class(option_button_style())
+                .class(option_button_style(selected))
                 .width(Length::Fill)
                 .on_press(msg)
                 .into()
@@ -515,20 +557,29 @@ pub(crate) fn dropdown_container_style() -> cosmic::theme::Container<'static> {
     })
 }
 
-pub(crate) fn option_button_style() -> cosmic::theme::Button {
+pub(crate) fn option_button_style(selected: bool) -> cosmic::theme::Button {
     cosmic::theme::Button::Custom {
-        active: Box::new(|_focused, theme| option_style(false, theme)),
-        hovered: Box::new(|_focused, theme| option_style(true, theme)),
-        pressed: Box::new(|_focused, theme| option_style(true, theme)),
-        disabled: Box::new(|theme| option_style(false, theme)),
+        active: Box::new(move |_focused, theme| option_style(false, selected, theme)),
+        hovered: Box::new(move |_focused, theme| option_style(true, selected, theme)),
+        pressed: Box::new(move |_focused, theme| option_style(true, selected, theme)),
+        disabled: Box::new(move |theme| option_style(false, selected, theme)),
     }
 }
 
-pub(crate) fn option_style(hovered: bool, theme: &Theme) -> cosmic::widget::button::Style {
+pub(crate) fn option_style(
+    hovered: bool,
+    selected: bool,
+    theme: &Theme,
+) -> cosmic::widget::button::Style {
     let cosmic = theme.cosmic();
     let component = &theme.current_container().component;
     let mut style = cosmic::widget::button::Style::new();
     style.border_radius = cosmic.corner_radii.radius_s.into();
+    if selected {
+        style.background = Some(Background::Color(component.selected.into()));
+        style.text_color = Some(component.selected_text.into());
+        return style;
+    }
     if hovered {
         style.background = Some(Background::Color(component.hover.into()));
     }
@@ -572,6 +623,7 @@ mod tests {
     fn combo_box_filtered() -> Element<'_, String> {
         let opts = options();
         ComboBox::new(&opts, "Choose or type…", "per", |s| s)
+            .query(Some("per"))
             .focused(true)
             .view()
     }
@@ -588,6 +640,7 @@ mod tests {
     fn combo_box_no_match_hides_list() -> Element<'_, String> {
         let opts = options();
         ComboBox::new(&opts, "Choose or type…", "xyz", |s| s)
+            .query(Some("xyz"))
             .focused(true)
             .view()
     }
@@ -629,6 +682,7 @@ mod interaction_tests {
     struct Model {
         options: Vec<String>,
         value: String,
+        query: Option<String>,
         focused: bool,
         close_on_select: bool,
         /// Space above the combo box, which moves it down the window.
@@ -647,6 +701,7 @@ mod interaction_tests {
 
     fn view(model: &Model) -> Element<'_, Msg> {
         let combo = ComboBox::new(&model.options, "Choose or type…", &model.value, Msg::Change)
+            .query(model.query.as_deref())
             .on_open(Msg::Open)
             .on_close(Msg::Close)
             .on_clear(Msg::Change(String::new()))
@@ -671,19 +726,33 @@ mod interaction_tests {
 
     fn apply(model: &mut Model, message: Msg) {
         match message {
-            Msg::Change(value) => model.value = value,
+            Msg::Change(value) => {
+                model.query = Some(value.clone());
+                model.value = value;
+            }
             Msg::Select(value) => {
                 model.value = value;
+                model.query = None;
                 model.focused = false;
             }
-            Msg::Open => model.focused = true,
-            Msg::Close => model.focused = false,
+            Msg::Open => {
+                model.query = None;
+                model.focused = true;
+            }
+            Msg::Close => {
+                model.query = None;
+                model.focused = false;
+            }
         }
     }
 
     struct Combo(Driver<Model, Msg>);
 
     impl Combo {
+        fn centre(rect: Rectangle) -> (f32, f32) {
+            (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+        }
+
         fn new(close_on_select: bool) -> Self {
             Self(Driver::new(
                 Model {
@@ -732,6 +801,48 @@ mod interaction_tests {
         d.click_input();
 
         assert!(d.model.focused, "clicking the input reopens the dropdown");
+    }
+
+    #[test]
+    fn reopen_after_pick_lists_every_option_and_keeps_the_value() {
+        let mut d = Combo::new(true);
+        d.click_input();
+        d.type_text("Em");
+        d.pick(0);
+
+        d.click_input();
+
+        assert_eq!(d.model.value, "Emma");
+        assert_eq!(d.focusables().len(), 1 + d.model.options.len());
+    }
+
+    #[test]
+    fn reopen_highlights_the_current_option() {
+        let mut d = Combo::new(true);
+        d.click_input();
+        d.type_text("Em");
+        d.pick(0);
+        d.click_input();
+
+        let rows = d.focusables();
+        let emma = Combo::centre(rows[3]);
+        let persuasion = Combo::centre(rows[2]);
+
+        assert_ne!(
+            d.pixel(emma.0 as u32, emma.1 as u32),
+            d.pixel(persuasion.0 as u32, persuasion.1 as u32),
+            "the current option is not highlighted"
+        );
+    }
+
+    #[test]
+    fn typing_filters_the_list() {
+        let mut d = Combo::new(false);
+        d.click_input();
+
+        d.type_text("Em");
+
+        assert_eq!(d.focusables().len(), 1 + 1, "only Emma matches");
     }
 
     #[test]

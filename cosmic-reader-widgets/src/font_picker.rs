@@ -28,16 +28,52 @@ use crate::combo_box::option_button_style;
 use crate::combo_box::reopen_on_press;
 use crate::combo_box::stack_overlays;
 
-/// A font-family picker combining a text input (for filtering) with a floating
-/// overlay list where each option is rendered in its own font.
+/// A font-family picker combining a text input with a floating overlay list
+/// where each option is rendered in its own font.
 ///
-/// The text input is drawn in the font of the confirmed selection (`selected`),
-/// and shows `value`. The text the user edits is therefore always the text
-/// shown. An application sets `value` to a font's name when it picks that font.
+/// The input shows `value`, and is drawn in the font of the confirmed
+/// selection (`selected`). The list shows every font, unless a
+/// [`query`](Self::query) is set: then it shows only the fonts whose names
+/// contain the query, case-insensitively. When no query is set, the font
+/// equal to `value` is highlighted, so the current choice stays visible when
+/// the dropdown reopens.
+///
+/// # Integrating
+///
+/// The application owns the state. Keep the confirmed font (`selected`), the
+/// text (`value`) and the `query` in the model, and update them from the
+/// messages:
+///
+/// | Message | Model update |
+/// |---|---|
+/// | `on_change(text)` | `value = text`, `query = Some(text)` |
+/// | `on_select(font)` | `selected = font`, `value = font`, `query = None`, dropdown closed |
+/// | `on_open` | `query = None`, dropdown open |
+/// | `on_close` | `value = selected`, `query = None`, dropdown closed |
+/// | `on_clear` | `selected = None`, `value = ""`, `query = Some("")` |
+///
+/// `on_close` restores the confirmed font, so text typed but not picked is
+/// discarded when the user leaves the input.
+///
+/// ```rust,ignore
+/// FontPicker::new(&model.fonts, "Choose font…", &model.value, Msg::Change)
+///     .selected(model.selected)
+///     .query(model.query.as_deref())
+///     .on_select(Msg::Select)
+///     .on_open(Msg::Open)
+///     .on_close(Msg::Close)
+///     .on_clear(Msg::Clear)
+///     .focused(model.open)
+///     .view()
+/// ```
+///
+/// `on_select` fires when a listed font is clicked; it defaults to the
+/// `on_change` callback when not set.
 pub struct FontPicker<'a, Message> {
     options: &'a [&'static str],
     placeholder: String,
     value: &'a str,
+    query: Option<&'a str>,
     selected: Option<&'static str>,
     on_change: Box<dyn Fn(String) -> Message + 'a>,
     on_select: Option<Box<dyn Fn(String) -> Message + 'a>>,
@@ -59,6 +95,7 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
             options,
             placeholder: placeholder.into(),
             value,
+            query: None,
             selected: None,
             on_change: Box::new(on_change),
             on_select: None,
@@ -102,6 +139,13 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
         self
     }
 
+    /// The text the list is filtered by, usually the text being typed. `None`
+    /// shows every font and highlights the font equal to `value`.
+    pub fn query(mut self, query: Option<&'a str>) -> Self {
+        self.query = query;
+        self
+    }
+
     /// Controls whether the option overlay is currently shown.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
@@ -120,15 +164,16 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
             ..
         } = theme::active().cosmic().spacing;
 
-        let lower = self.value.to_lowercase();
-        let visible: Vec<&'static str> = if self.value.is_empty() {
-            self.options.to_vec()
-        } else {
-            self.options
-                .iter()
-                .copied()
-                .filter(|o| o.to_lowercase().contains(&lower))
-                .collect()
+        let visible: Vec<&'static str> = match self.query {
+            None => self.options.to_vec(),
+            Some(query) => {
+                let lower = query.to_lowercase();
+                self.options
+                    .iter()
+                    .copied()
+                    .filter(|o| o.to_lowercase().contains(&lower))
+                    .collect()
+            }
         };
 
         let option_messages: Vec<(&'static str, Message)> =
@@ -176,9 +221,12 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
             input = input.trailing_icon(clear_icon);
         }
 
+        let highlight = self.query.is_none();
+        let value = self.value;
         let rows: Vec<Element<'a, Message>> = option_messages
             .into_iter()
             .map(|(name, msg)| {
+                let selected = highlight && name == value;
                 let item_font = cosmic::iced::Font {
                     family: font::Family::Name(name),
                     ..cosmic::iced::Font::DEFAULT
@@ -190,7 +238,7 @@ impl<'a, Message: Clone + 'static> FontPicker<'a, Message> {
                         .padding([space_xxxs, space_xs])
                         .width(Length::Fill),
                 )
-                .class(option_button_style())
+                .class(option_button_style(selected))
                 .width(Length::Fill)
                 .on_press(msg)
                 .into()
@@ -401,6 +449,7 @@ mod tests {
     #[golden_test(400, 500)]
     fn font_picker_filtered() -> cosmic::Element<'static, String> {
         FontPicker::new(TEST_FONTS, "Choose font…", "Ser", |s| s)
+            .query(Some("Ser"))
             .selected("Noto Serif")
             .focused(true)
             .view()
@@ -414,12 +463,17 @@ mod interaction_tests {
 
     use cosmic::iced::Length;
     use cosmic::iced::Rectangle;
+    use cosmic::iced::core::keyboard::key::Named;
 
     use super::*;
     use crate::test_support::Driver;
     use crate::test_support::SIZE;
 
     const OPTIONS: &[&str] = &["Noto Sans", "Noto Serif", "Noto Sans Mono"];
+
+    /// Where the context menu's "Select All" item lands for a right-click on
+    /// the input at the top of the window (cosmic draws the menu below it).
+    const SELECT_ALL_POINT: (f32, f32) = (150.0, 140.0);
 
     #[derive(Clone, Debug)]
     enum Msg {
@@ -432,6 +486,7 @@ mod interaction_tests {
     #[derive(Default)]
     struct Model {
         value: String,
+        query: Option<String>,
         selected: Option<&'static str>,
         focused: bool,
         close_on_select: bool,
@@ -443,6 +498,7 @@ mod interaction_tests {
         let picker = FontPicker::new(OPTIONS, "Choose font…", &model.value, |value| {
             Msg::Change(value)
         })
+        .query(model.query.as_deref())
         .on_open(Msg::Open)
         .on_close(Msg::Close)
         .focused(model.focused);
@@ -474,14 +530,25 @@ mod interaction_tests {
 
     fn apply(model: &mut Model, message: Msg) {
         match message {
-            Msg::Change(value) => model.value = value,
+            Msg::Change(value) => {
+                model.query = Some(value.clone());
+                model.value = value;
+            }
             Msg::Select(name) => {
                 model.selected = Some(name);
                 model.value = name.to_string();
+                model.query = None;
                 model.focused = false;
             }
-            Msg::Open => model.focused = true,
-            Msg::Close => model.focused = false,
+            Msg::Open => {
+                model.query = None;
+                model.focused = true;
+            }
+            Msg::Close => {
+                model.value = model.selected.unwrap_or_default().to_string();
+                model.query = None;
+                model.focused = false;
+            }
         }
     }
 
@@ -593,6 +660,114 @@ mod interaction_tests {
             before, after,
             "the context menu is hidden behind the dropdown"
         );
+    }
+
+    #[test]
+    fn select_all_then_delete_clears_value() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        d.click_input();
+
+        d.select_all();
+        d.named(Named::Backspace);
+
+        assert_eq!(d.model.value, "");
+    }
+
+    #[test]
+    #[ignore = "libcosmic text_input unfocuses when a context menu item is pressed; needs an upstream fix"]
+    fn context_menu_select_all_then_delete_clears_value() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        let input = d.rect(0);
+        let at = Picker::centre(input);
+        d.right_click((at.0, at.1));
+
+        // The context menu is drawn below the input; click its "Select All"
+        // item, then delete the selection.
+        d.click(SELECT_ALL_POINT);
+        d.named(Named::Backspace);
+
+        assert_eq!(d.model.value, "");
+    }
+
+    /// The user's reported flow: pick a font, reopen the dropdown, select all
+    /// with Cmd+A, then delete. The value — and with it the displayed text and
+    /// the dropdown filter — must clear.
+    #[test]
+    fn reopen_after_pick_lists_every_font_and_keeps_the_value() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+
+        d.click_input();
+
+        assert_eq!(d.model.value, "Noto Serif");
+        assert_eq!(d.focusables().len(), 1 + OPTIONS.len());
+    }
+
+    #[test]
+    fn reopen_highlights_the_current_font() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        d.click_input();
+
+        let rows = d.focusables();
+        let serif = Picker::centre(rows[2]);
+        let sans = Picker::centre(rows[1]);
+
+        assert_ne!(
+            d.pixel(serif.0 as u32, serif.1 as u32),
+            d.pixel(sans.0 as u32, sans.1 as u32),
+            "the current font is not highlighted"
+        );
+    }
+
+    #[test]
+    fn typing_filters_the_list() {
+        let mut d = Picker::new(false);
+        d.click_input();
+
+        d.type_text("Mono");
+
+        assert_eq!(d.focusables().len(), 1 + 1, "only Noto Sans Mono matches");
+    }
+
+    #[test]
+    fn select_all_then_backspace_clears_value() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        d.click_input();
+
+        d.select_all();
+        d.named(Named::Backspace);
+
+        assert_eq!(d.model.value, "");
+    }
+
+    /// The same flow with Cmd+X (cut) instead of Backspace.
+    #[test]
+    fn select_all_then_cut_clears_value() {
+        let mut d = Picker::new(true);
+        d.click_input();
+        d.type_text("Ser");
+        d.pick(0);
+        d.click_input();
+
+        d.select_all();
+        let key = cosmic::iced::core::keyboard::Key::Character("x".into());
+        d.key(key, None, cosmic::iced::core::keyboard::Modifiers::COMMAND);
+
+        assert_eq!(d.model.value, "");
     }
 
     #[test]

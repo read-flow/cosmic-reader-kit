@@ -3,6 +3,16 @@
 All notable changes to this repository are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- `ComboBox` and `FontPicker` filter their options by a new `query(Option<&str>)` setter, not by `value`. `value` is only the text the input shows. `None` shows every option and highlights the option equal to `value`; `Some(text)` shows the options that contain `text`. Previously the list was filtered by `value`, so reopening a picker with a selection hid every option except those containing the selected name. Integration steps are in the type docs.
+
+### Fixed
+
+- Reopening a `ComboBox` or `FontPicker` lists every option and highlights the current one, instead of showing only the options that match the current value.
+
 ## [0.2.1] - 2026-12-30
 
 ### Fixed
