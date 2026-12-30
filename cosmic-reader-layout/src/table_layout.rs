@@ -15,6 +15,23 @@ use crate::render::RenderContext;
 use crate::render::cell_spans;
 use crate::render::styled_span;
 
+/// [`column_widths`] with a throwaway measurer, for drawing paths that have no
+/// measurer to pass. The same inputs always give the same widths, so the
+/// widths drawn match the widths pagination measured with.
+pub fn widths_for(
+    columns: &[ColumnHint],
+    rows: &[Vec<TableCell>],
+    ctx: &RenderContext<'_>,
+) -> Vec<f32> {
+    column_widths(
+        columns,
+        rows,
+        ctx.content_width,
+        ctx,
+        &mut BlockMeasurer::default(),
+    )
+}
+
 /// The width of each column of a table drawn `content_width` pixels wide.
 ///
 /// Columns without a hint are sized from their content: the widest unwrapped
@@ -201,6 +218,7 @@ mod tests {
         RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
+            content_width: 400.0,
             fonts: FontSettings::default(),
             max_image_height: 200.0,
             copy_code_label: String::new,

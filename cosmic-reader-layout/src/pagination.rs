@@ -20,6 +20,7 @@ use crate::render::render_partial_preformatted;
 use crate::render::{
     self,
 };
+use crate::table_layout::column_widths;
 
 /// A position inside a block where a page starts or ends: before character
 /// `char_offset` of the block's child `child`, `char_offset` 0 being before
@@ -354,15 +355,19 @@ fn block_height_up_to(
     if bounded {
         let twice = 2.0 * limit;
         let end = match block {
-            ContentBlock::Table { rows, .. } => split_table(
-                ctx,
-                measurer,
-                rows,
-                from,
-                from.char_offset > 0,
-                content_width,
-                twice,
-            ),
+            ContentBlock::Table { rows, columns } => {
+                let widths = column_widths(columns, rows, content_width, ctx, measurer);
+                split_table(
+                    ctx,
+                    measurer,
+                    &widths,
+                    rows,
+                    from,
+                    from.char_offset > 0,
+                    content_width,
+                    twice,
+                )
+            }
             _ => try_split_block(ctx, measurer, block, content_width, twice, from)
                 .filter(|cut| *cut > from),
         };
@@ -407,8 +412,11 @@ pub fn render_block_part<'a>(
     if render::container_children(block).is_some() {
         return render::apply_highlight(ctx.render_partial_container(block, from, to), highlight);
     }
-    if let ContentBlock::Table { rows, .. } = block {
-        return render::apply_highlight(render::render_table_rows(rows, from, to, ctx), highlight);
+    if let ContentBlock::Table { rows, columns } = block {
+        return render::apply_highlight(
+            render::render_table_rows(rows, columns, from, to, ctx),
+            highlight,
+        );
     }
     let end = to.map_or(usize::MAX, |cut| cut.char_offset);
     match block {
@@ -994,13 +1002,14 @@ fn after_first_container_child(
     })
 }
 
-/// Whether table `rows`, drawn by `ctx` `content_width` pixels wide, repeats
-/// its header rows above the rows it continues with on later pages: when it
-/// has header rows and body rows, and its header rows with its first body
-/// row fit on an empty page `page_height` pixels high.
+/// Whether table `rows`, drawn by `ctx` `content_width` pixels wide at
+/// `widths`, repeats its header rows above the rows it continues with on
+/// later pages: when it has header rows and body rows, and its header rows
+/// with its first body row fit on an empty page `page_height` pixels high.
 fn table_repeats_header(
     ctx: &RenderContext<'_>,
     measurer: &mut BlockMeasurer,
+    widths: &[f32],
     rows: &[Vec<TableCell>],
     content_width: f32,
     page_height: f32,
@@ -1014,7 +1023,7 @@ fn table_repeats_header(
         char_offset: 0,
     };
     let height = measurer.height(
-        render::render_table_rows(rows, BlockCut::default(), Some(first_body_row), ctx),
+        render::render_table_rows_at(rows, BlockCut::default(), Some(first_body_row), widths, ctx),
         content_width,
     );
     height <= page_height
@@ -1033,15 +1042,17 @@ fn first_table_cut_row(rows: &[Vec<TableCell>], from: BlockCut, repeat_header: b
     }
 }
 
-/// Where to cut table `rows`, drawn by `ctx` and shown from `from` on, so
-/// that the part before the cut fits in `available_height` pixels: before
-/// the first row that does not fit, counting the header rows the part
-/// repeats. `repeat_header`: whether the parts after the cut repeat the
-/// header rows (see [`BlockCut`]). Returns `None` when all of it fits, or
+/// Where to cut table `rows`, drawn by `ctx` at `widths` and shown from
+/// `from` on, so that the part before the cut fits in `available_height`
+/// pixels: before the first row that does not fit, counting the header rows
+/// the part repeats. `repeat_header`: whether the parts after the cut repeat
+/// the header rows (see [`BlockCut`]). Returns `None` when all of it fits, or
 /// when not even the rows before [`first_table_cut_row`] fit.
+#[allow(clippy::too_many_arguments)]
 fn split_table(
     ctx: &RenderContext<'_>,
     measurer: &mut BlockMeasurer,
+    widths: &[f32],
     rows: &[Vec<TableCell>],
     from: BlockCut,
     repeat_header: bool,
@@ -1051,7 +1062,7 @@ fn split_table(
     let mut used = 0.0;
     for part in render::table_part_rows(rows, from, None) {
         used += measurer.height(
-            render::render_table_row(&rows[part.index], part.divider, ctx),
+            render::render_table_row(&rows[part.index], part.divider, widths, ctx),
             content_width,
         );
         if used > available_height {
@@ -1215,15 +1226,17 @@ pub fn paginate_blocks(
         }
         // Block doesn't fit — try to place its top part on the current page.
         let available = (page_height - accumulated - spacing).max(0.0);
-        let cut = if let ContentBlock::Table { rows, .. } = block {
+        let cut = if let ContentBlock::Table { rows, columns } = block {
+            let widths = column_widths(columns, rows, page_width, ctx, measurer);
             let repeat_header = if from == BlockCut::default() {
-                table_repeats_header(ctx, measurer, rows, page_width, page_height)
+                table_repeats_header(ctx, measurer, &widths, rows, page_width, page_height)
             } else {
                 from.char_offset > 0
             };
             split_table(
                 ctx,
                 measurer,
+                &widths,
                 rows,
                 from,
                 repeat_header,
@@ -1402,11 +1415,14 @@ fn first_part_fits(
         return false;
     }
     match block {
-        ContentBlock::Table { rows, .. } => {
-            let repeat_header = table_repeats_header(ctx, measurer, rows, page_width, page_height);
+        ContentBlock::Table { rows, columns } => {
+            let widths = column_widths(columns, rows, page_width, ctx, measurer);
+            let repeat_header =
+                table_repeats_header(ctx, measurer, &widths, rows, page_width, page_height);
             split_table(
                 ctx,
                 measurer,
+                &widths,
                 rows,
                 from,
                 repeat_header,
@@ -1423,6 +1439,7 @@ fn first_part_fits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::ColumnHint;
 
     /// Blocks of `html` parsed as an EPUB chapter whose images are 16 pixel SVGs.
     fn epub_blocks(html: &str) -> Vec<ContentBlock> {
@@ -1666,6 +1683,7 @@ mod tests {
         let ctx = RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
+            content_width: 300.0,
             fonts: FontSettings::default(),
             max_image_height: height,
             copy_code_label: String::new,
@@ -1811,6 +1829,7 @@ mod tests {
         let ctx = RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
+            content_width: 300.0,
             fonts: FontSettings::default(),
             max_image_height: 200.0,
             copy_code_label: String::new,
@@ -1863,5 +1882,76 @@ mod tests {
         assert_eq!(page_turn(1, 5, 2, 1, 3, false), PageTurn::Page(0));
         assert_eq!(page_turn(0, 5, 2, 1, 3, false), PageTurn::PreviousChapter);
         assert_eq!(last_spread(6, 2), 4);
+    }
+
+    #[test]
+    fn table_split_points_follow_row_heights_at_content_widths() {
+        let content_width = 400.0;
+        let page_height = 100.0;
+        let ctx = RenderContext {
+            justify_paragraphs: false,
+            font_size: 16.0,
+            content_width,
+            fonts: FontSettings::default(),
+            max_image_height: page_height,
+            copy_code_label: String::new,
+            open_image_label: || "Open image".into(),
+            open_link_label: || "Open link".into(),
+            image_handles: Box::leak(Default::default()),
+            inline_image_handles: Box::leak(Default::default()),
+        };
+        let cell = |text: &str| TableCell {
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_header: false,
+        };
+        let rows = vec![
+            vec![cell("a"), cell("the quick brown fox jumps")],
+            vec![cell("b"), cell("over the lazy dog that sleeps")],
+            vec![cell("c"), cell("while the cat watches from")],
+            vec![cell("d"), cell("the window of a quiet house")],
+        ];
+        let columns = vec![ColumnHint::Pixels(100.0), ColumnHint::Auto];
+
+        // The split pagination makes must be the one the drawn rows give:
+        // rows are drawn at the widths `column_widths` picks, so measuring
+        // them at those widths must put the cut where pagination cuts.
+        let mut measurer = BlockMeasurer::default();
+        let widths =
+            crate::table_layout::column_widths(&columns, &rows, content_width, &ctx, &mut measurer);
+        let mut used = 0.0;
+        let mut expected: Option<BlockCut> = None;
+        for (index, row) in rows.iter().enumerate() {
+            used += measurer.height(
+                render::render_table_row(row, render::TableDivider::Light, &widths, &ctx),
+                content_width,
+            );
+            if used > page_height {
+                expected = Some(BlockCut {
+                    child: index,
+                    char_offset: 0,
+                });
+                break;
+            }
+        }
+        assert!(
+            expected.is_some(),
+            "the table should span more than one {page_height}px page"
+        );
+
+        let block = ContentBlock::Table { rows, columns };
+        let layout = paginate_blocks(
+            &[block],
+            page_height,
+            content_width,
+            0.0,
+            &ctx,
+            &mut measurer,
+        );
+        assert_eq!(
+            layout.pages.first().and_then(|page| page.end_cut),
+            expected,
+            "the table should split where the drawn rows stop fitting"
+        );
     }
 }

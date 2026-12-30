@@ -28,6 +28,7 @@ use cosmic::theme::Container;
 use cosmic::widget;
 
 use crate::BlockStyle;
+use crate::ColumnHint;
 use crate::ContentBlock;
 use crate::InlineStyle;
 use crate::ListItem;
@@ -40,6 +41,7 @@ use crate::pagination::slice_spans;
 use crate::pagination::{
     self,
 };
+use crate::table_layout::widths_for;
 
 const ICON_SIZE: u16 = 16;
 
@@ -114,6 +116,10 @@ pub enum FontStyle {
 pub struct RenderContext<'a> {
     pub justify_paragraphs: bool,
     pub font_size: f32,
+    /// The width blocks are drawn at, the page's content width. Tables size
+    /// their columns to it; the pagination that measures them uses the same
+    /// width, so split points match what is drawn.
+    pub content_width: f32,
     pub copy_code_label: fn() -> String,
     pub open_image_label: fn() -> String,
     pub open_link_label: fn() -> String,
@@ -717,8 +723,8 @@ impl<'a> RenderContext<'a> {
                     .on_press(RenderMessage::OpenImageViewer(BookImage::Svg(handle)))
                     .into()
             }
-            ContentBlock::Table { rows, .. } => {
-                render_table_rows(rows, BlockCut::default(), None, self)
+            ContentBlock::Table { rows, columns } => {
+                render_table_rows(rows, columns, BlockCut::default(), None, self)
             }
             ContentBlock::HorizontalRule => widget::divider::horizontal::default().into(),
             ContentBlock::Anchor { .. } => widget::Space::new()
@@ -1002,11 +1008,27 @@ pub fn table_part_rows(
 }
 
 /// Draw the part of table `rows` from `from` up to `to` (`None`: to its end):
-/// the rows [`table_part_rows`] lists, one below the other.
+/// the rows [`table_part_rows`] lists, one below the other. Columns are sized
+/// to their content and the table's width hints (see
+/// [`crate::table_layout::column_widths`]).
 pub fn render_table_rows<'a>(
+    rows: &'a [Vec<TableCell>],
+    columns: &[ColumnHint],
+    from: BlockCut,
+    to: Option<BlockCut>,
+    ctx: &RenderContext<'_>,
+) -> Element<'a, RenderMessage> {
+    let widths = widths_for(columns, rows, ctx);
+    render_table_rows_at(rows, from, to, &widths, ctx)
+}
+
+/// Draw the part of table `rows` at `widths`, the widths
+/// [`crate::table_layout::column_widths`] picked for its columns.
+pub(crate) fn render_table_rows_at<'a>(
     rows: &'a [Vec<TableCell>],
     from: BlockCut,
     to: Option<BlockCut>,
+    widths: &[f32],
     ctx: &RenderContext<'_>,
 ) -> Element<'a, RenderMessage> {
     let parts = table_part_rows(rows, from, to);
@@ -1014,7 +1036,12 @@ pub fn render_table_rows<'a>(
         .spacing(0)
         .width(Length::Fill);
     for part in parts {
-        col = col.push(render_table_row(&rows[part.index], part.divider, ctx));
+        col = col.push(render_table_row(
+            &rows[part.index],
+            part.divider,
+            widths,
+            ctx,
+        ));
     }
     widget::container(col).width(Length::Fill).into()
 }
@@ -1058,10 +1085,13 @@ pub(crate) fn cell_spans<'a>(
     }
 }
 
-/// Draw table row `row` below `divider`, its header cells in bold.
+/// Draw table row `row` below `divider`, its header cells in bold, each cell
+/// `widths[i]` pixels wide. A cell past the end of `widths` is drawn at zero
+/// width.
 pub fn render_table_row<'a>(
     row: &'a [TableCell],
     divider: TableDivider,
+    widths: &[f32],
     ctx: &RenderContext<'_>,
 ) -> Element<'a, RenderMessage> {
     let font_size = ctx.font_size;
@@ -1071,7 +1101,8 @@ pub fn render_table_row<'a>(
 
     let mut row_widget = widget::Row::new().width(Length::Fill);
 
-    for cell in row {
+    for (index, cell) in row.iter().enumerate() {
+        let width = Length::Fixed(widths.get(index).copied().unwrap_or(0.0));
         if cell.spans.iter().any(|span| span.image.is_some()) {
             let mut spans = cell.spans.clone();
             if cell.is_header {
@@ -1094,7 +1125,7 @@ pub fn render_table_row<'a>(
             row_widget = row_widget.push(
                 widget::container(content)
                     .padding([space_xxs, space_s])
-                    .width(Length::FillPortion(1)),
+                    .width(width),
             );
             continue;
         }
@@ -1113,7 +1144,7 @@ pub fn render_table_row<'a>(
         row_widget = row_widget.push(
             widget::container(cell_content)
                 .padding([space_xxs, space_s])
-                .width(Length::FillPortion(1)),
+                .width(width),
         );
     }
 
@@ -1679,6 +1710,7 @@ mod justification_tests {
         let ctx = RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
+            content_width: 300.0,
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
             open_link_label: || "Open link".into(),
@@ -1714,6 +1746,7 @@ mod justification_tests {
         let ctx = RenderContext {
             justify_paragraphs: true,
             font_size: 16.0,
+            content_width: 300.0,
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
             open_link_label: || "Open link".into(),
@@ -1742,6 +1775,7 @@ mod justification_tests {
         let ctx = RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
+            content_width: 300.0,
             copy_code_label: String::new,
             open_image_label: || "Open image".into(),
             open_link_label: || "Open link".into(),
@@ -1823,5 +1857,79 @@ mod justification_tests {
         );
         assert!((*last - left_widths.last().unwrap()).abs() < 1.0);
         assert!(*last < width - 1.0);
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use cosmic::iced::Rectangle;
+    use cosmic::iced::Size;
+    use cosmic::iced::advanced::widget::Id;
+    use cosmic::iced::advanced::widget::Operation;
+
+    use super::*;
+
+    /// The width every container in `element` is laid out at, in traversal
+    /// order.
+    fn container_widths(element: Element<'_, RenderMessage>, width: f32) -> Vec<f32> {
+        struct Widths(Vec<f32>);
+
+        impl Operation<()> for Widths {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+                operate(self);
+            }
+
+            fn container(&mut self, _id: Option<&Id>, bounds: Rectangle) {
+                self.0.push(bounds.width);
+            }
+        }
+
+        let mut renderer = crate::measure::headless_renderer();
+        let mut op = Widths(Vec::new());
+        crate::measure::lay_out(
+            &mut renderer,
+            widget::container(element).width(width).into(),
+            Size::new(width, f32::INFINITY),
+            &mut op,
+        );
+        op.0
+    }
+
+    fn ctx() -> RenderContext<'static> {
+        RenderContext {
+            justify_paragraphs: false,
+            font_size: 16.0,
+            content_width: 400.0,
+            fonts: FontSettings::default(),
+            max_image_height: 200.0,
+            copy_code_label: String::new,
+            open_image_label: || "Open image".into(),
+            open_link_label: || "Open link".into(),
+            image_handles: Box::leak(Default::default()),
+            inline_image_handles: Box::leak(Default::default()),
+        }
+    }
+
+    fn cell(text: &str) -> TableCell {
+        TableCell {
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_header: false,
+        }
+    }
+
+    #[test]
+    fn cells_are_drawn_at_their_widths() {
+        let ctx = ctx();
+        let row = vec![cell("a"), cell("bb")];
+        let widths = [100.0, 300.0];
+        let element = render_table_row(&row, TableDivider::Light, &widths, &ctx);
+        let laid = container_widths(element, 400.0);
+        for expected in widths {
+            assert!(
+                laid.iter().any(|w| (w - expected).abs() < 0.5),
+                "a cell should be laid out {expected}px wide, got {laid:?}"
+            );
+        }
     }
 }

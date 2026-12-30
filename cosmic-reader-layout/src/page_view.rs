@@ -88,8 +88,9 @@ impl<'a> PageView<'a> {
         let cosmic_theme::Spacing {
             space_s, space_xxs, ..
         } = theme::active().cosmic().spacing;
-        let context_for = move |max_image_height| RenderContext {
+        let context_for = move |max_image_height, content_width| RenderContext {
             max_image_height,
+            content_width,
             ..context
         };
         widget::responsive(move |size| {
@@ -124,7 +125,7 @@ impl<'a> PageView<'a> {
                             ch,
                             cw,
                             space_xxs as f32,
-                            &context_for(ch),
+                            &context_for(ch, cw),
                             &mut measurer.borrow_mut(),
                         );
                         &computed_layout
@@ -163,7 +164,7 @@ impl<'a> PageView<'a> {
                             };
                             column = column.push(
                                 render_block_part(
-                                    &context_for(layout.page_height),
+                                    &context_for(layout.page_height, layout.page_width),
                                     block,
                                     from,
                                     to,
