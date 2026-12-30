@@ -1,9 +1,11 @@
 use std::cell::RefCell;
 
+use super::column_hints::ColumnDef;
 use super::util::PendingImage;
 use super::util::plain_text_from_spans;
 use super::util::trim_spans;
 use crate::content::block::BlockStyle;
+use crate::content::block::ColumnHint;
 use crate::content::block::ContentBlock;
 use crate::content::block::InlineStyle;
 use crate::content::block::ListItem;
@@ -66,6 +68,18 @@ pub(super) struct StackEntry {
     pub(super) figure_caption_spans: Vec<TextSpan>,
     /// Plain-text caption from a `<figcaption>` child.
     pub(super) figure_caption_text: String,
+    /// The width a `<td>`, `<th>` or `<colgroup>` asks for, if any.
+    pub(super) width_hint: Option<ColumnHint>,
+    /// The number of columns a `<colgroup>` covers.
+    pub(super) column_span: usize,
+    /// Width hints of the cells of a `<tr>`, one per cell.
+    pub(super) row_hints: Vec<Option<ColumnHint>>,
+    /// `<col>` elements of a `<table>`, in document order.
+    pub(super) table_cols: Vec<ColumnDef>,
+    /// `<colgroup>` elements of a `<table>`, in document order.
+    pub(super) table_col_groups: Vec<ColumnDef>,
+    /// Width hints of the first row of a `<table>`, once that row has ended.
+    pub(super) first_row_hints: Option<Vec<Option<ColumnHint>>>,
 }
 
 impl StackEntry {
@@ -102,6 +116,12 @@ impl StackEntry {
             svg_aspect_ratio: None,
             figure_caption_spans: Vec::new(),
             figure_caption_text: String::new(),
+            width_hint: None,
+            column_span: 1,
+            row_hints: Vec::new(),
+            table_cols: Vec::new(),
+            table_col_groups: Vec::new(),
+            first_row_hints: None,
         }
     }
 

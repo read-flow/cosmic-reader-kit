@@ -4,6 +4,7 @@ mod resolve;
 mod stylesheet;
 
 pub use block::BlockStyle;
+pub use block::ColumnHint;
 pub use block::ContentBlock;
 pub use block::InlineImage;
 pub use block::InlineStyle;

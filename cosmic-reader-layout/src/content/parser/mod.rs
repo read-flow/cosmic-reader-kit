@@ -1,4 +1,5 @@
 mod classify;
+mod column_hints;
 mod end_tag;
 mod start_tag;
 mod state;
@@ -15,6 +16,7 @@ use html5ever::tokenizer::TokenizerOpts;
 use state::ContentSink;
 use state::in_preformatted;
 use util::PendingImage;
+use util::length_pixels;
 // Re-export for stylesheet.rs (uses `super::parser::parse_css_declarations`)
 pub(crate) use util::parse_css_declarations;
 
@@ -491,23 +493,7 @@ fn decode_image_dimensions(data: &[u8]) -> (u32, u32) {
 /// Extract intrinsic SVG dimensions, falling back to its viewBox.
 fn svg_image_dimensions(data: &[u8]) -> (u32, u32) {
     use quick_xml::events::Event;
-    fn dimension(value: &str) -> Option<u32> {
-        let value = value.trim();
-        let (number, scale) = [
-            ("px", 1.0),
-            ("in", 96.0),
-            ("cm", 96.0 / 2.54),
-            ("mm", 96.0 / 25.4),
-            ("pt", 96.0 / 72.0),
-            ("pc", 16.0),
-            ("q", 96.0 / 101.6),
-        ]
-        .into_iter()
-        .find_map(|(unit, scale)| value.strip_suffix(unit).map(|number| (number, scale)))
-        .unwrap_or((value, 1.0));
-        let pixels = number.trim().parse::<f32>().ok()? * scale;
-        (pixels.is_finite() && pixels > 0.0).then(|| pixels.round().max(1.0) as u32)
-    }
+    let dimension = |value: &str| length_pixels(value).map(|pixels| pixels.round().max(1.0) as u32);
     let mut reader = quick_xml::Reader::from_reader(data);
     loop {
         match reader.read_event() {

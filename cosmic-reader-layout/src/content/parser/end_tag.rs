@@ -1,5 +1,6 @@
 use super::classify::TagClass;
 use super::classify::classify;
+use super::column_hints::ColumnDef;
 use super::state::SinkState;
 use super::state::StackEntry;
 use super::state::in_footnote_container;
@@ -520,14 +521,30 @@ pub(super) fn handle_end_tag(state: &mut SinkState, tag_name: &str, entry: Stack
                     spans: cell_spans,
                     is_header,
                 });
+                parent.row_hints.push(entry.width_hint);
             }
             None
         }
         "tr" => {
+            if !entry.table_cells.is_empty()
+                && let Some(table) = state.stack.iter_mut().rev().find(|e| e.tag == "table")
+                && table.first_row_hints.is_none()
+            {
+                table.first_row_hints = Some(entry.row_hints);
+            }
             if let Some(parent) = state.stack.last_mut()
                 && !entry.table_cells.is_empty()
             {
                 parent.table_rows.push(entry.table_cells);
+            }
+            None
+        }
+        "colgroup" => {
+            if let Some(table) = state.stack.iter_mut().rev().find(|e| e.tag == "table") {
+                table.table_col_groups.push(ColumnDef {
+                    span: entry.column_span,
+                    hint: entry.width_hint,
+                });
             }
             None
         }

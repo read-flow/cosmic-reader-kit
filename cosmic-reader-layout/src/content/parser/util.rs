@@ -11,6 +11,35 @@ pub(super) struct PendingImage {
     pub(super) alt: String,
 }
 
+/// A CSS or HTML length in pixels, from a number with an optional absolute
+/// unit (`px`, `in`, `cm`, `mm`, `pt`, `pc`, `q`). `None` for anything else,
+/// and for values that are not positive.
+pub(super) fn length_pixels(value: &str) -> Option<f32> {
+    let value = value.trim();
+    let (number, scale) = [
+        ("px", 1.0),
+        ("in", 96.0),
+        ("cm", 96.0 / 2.54),
+        ("mm", 96.0 / 25.4),
+        ("pt", 96.0 / 72.0),
+        ("pc", 16.0),
+        ("q", 96.0 / 101.6),
+    ]
+    .into_iter()
+    .find_map(|(unit, scale)| value.strip_suffix(unit).map(|number| (number, scale)))
+    .unwrap_or((value, 1.0));
+    let pixels = number.trim().parse::<f32>().ok()? * scale;
+    (pixels.is_finite() && pixels > 0.0).then_some(pixels)
+}
+
+/// The value of a `width` declaration in an inline `style` attribute.
+pub(super) fn style_width(style: &str) -> Option<String> {
+    style.split(';').find_map(|declaration| {
+        let (property, value) = declaration.split_once(':')?;
+        (property.trim().eq_ignore_ascii_case("width")).then(|| value.trim().to_string())
+    })
+}
+
 /// Look up an attribute by (local) name in an html5ever attribute list.
 pub(super) fn find_attr(attrs: &[html5ever::Attribute], name: &str) -> Option<String> {
     let target = html5ever::LocalName::from(name);

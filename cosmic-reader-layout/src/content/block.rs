@@ -183,3 +183,14 @@ pub struct TableCell {
     pub spans: Vec<TextSpan>,
     pub is_header: bool,
 }
+
+/// The width an HTML table asks for in one column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColumnHint {
+    /// No width was given: the column is sized from its content.
+    Auto,
+    /// An absolute width in pixels.
+    Pixels(f32),
+    /// A share of the table's content width, in percent.
+    Percent(f32),
+}

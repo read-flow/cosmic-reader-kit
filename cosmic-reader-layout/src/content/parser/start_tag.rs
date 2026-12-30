@@ -1,5 +1,8 @@
 use super::classify::TagClass;
 use super::classify::classify;
+use super::column_hints::column_def;
+use super::column_hints::column_span;
+use super::column_hints::width_hint;
 use super::state::SinkState;
 use super::state::StackEntry;
 use super::util::PendingImage;
@@ -98,6 +101,14 @@ fn handle_start_tag_inner(
     if tag_name == "img" {
         state.count_element_child();
         handle_img(state, attrs);
+        return;
+    }
+
+    if tag_name == "col" {
+        state.count_element_child();
+        if let Some(table) = state.stack.iter_mut().rev().find(|e| e.tag == "table") {
+            table.table_cols.push(column_def(attrs));
+        }
         return;
     }
 
@@ -219,6 +230,12 @@ fn handle_start_tag_inner(
     };
 
     entry.element_id = find_attr(attrs, "id");
+    if matches!(tag_name, "td" | "th" | "colgroup") {
+        entry.width_hint = width_hint(attrs);
+    }
+    if tag_name == "colgroup" {
+        entry.column_span = column_span(attrs);
+    }
 
     // Resolve stylesheet styles from class, then merge inline style= on top
     let class_attr = find_attr(attrs, "class").unwrap_or_default();
