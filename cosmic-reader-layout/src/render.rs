@@ -1911,18 +1911,51 @@ mod table_tests {
         }
     }
 
-    fn cell(text: &str) -> TableCell {
+    fn cell(text: &str, is_header: bool) -> TableCell {
         TableCell {
             text: text.to_string(),
             spans: Vec::new(),
-            is_header: false,
+            is_header,
         }
+    }
+
+    /// The table both golden tests draw: they differ only in the column
+    /// hints, so the rows live here, defined once.
+    fn table_rows() -> Vec<Vec<TableCell>> {
+        vec![
+            vec![
+                cell("Name", true),
+                cell("Value", true),
+                cell("Description", true),
+            ],
+            vec![
+                cell("alpha", false),
+                cell("120", false),
+                cell("a short description", false),
+            ],
+            vec![
+                cell("beta", false),
+                cell("240", false),
+                cell(
+                    "a description long enough to wrap over more than one line in its column",
+                    false,
+                ),
+            ],
+            vec![
+                cell("gamma", false),
+                cell("360", false),
+                cell(
+                    "another description that also wraps over more than one line",
+                    false,
+                ),
+            ],
+        ]
     }
 
     #[test]
     fn cells_are_drawn_at_their_widths() {
         let ctx = ctx(400.0);
-        let row = vec![cell("a"), cell("bb")];
+        let row = vec![cell("a", false), cell("bb", false)];
         let widths = [100.0, 300.0];
         let element = render_table_row(&row, TableDivider::Light, &widths, &ctx);
         let laid = container_widths(element, 400.0);
@@ -1939,40 +1972,8 @@ mod table_tests {
     #[golden_test(600, 300)]
     fn table_with_width_hints() -> Element<'_, RenderMessage> {
         let ctx = ctx(600.0);
-        let cell = |text: &str, is_header: bool| TableCell {
-            text: text.to_string(),
-            spans: Vec::new(),
-            is_header,
-        };
         let block = ContentBlock::Table {
-            rows: vec![
-                vec![
-                    cell("Name", true),
-                    cell("Value", true),
-                    cell("Description", true),
-                ],
-                vec![
-                    cell("alpha", false),
-                    cell("120", false),
-                    cell("a short description", false),
-                ],
-                vec![
-                    cell("beta", false),
-                    cell("240", false),
-                    cell(
-                        "a description long enough to wrap over more than one line in its column",
-                        false,
-                    ),
-                ],
-                vec![
-                    cell("gamma", false),
-                    cell("360", false),
-                    cell(
-                        "another description that also wraps over more than one line",
-                        false,
-                    ),
-                ],
-            ],
+            rows: table_rows(),
             columns: vec![
                 ColumnHint::Pixels(120.0),
                 ColumnHint::Percent(40.0),
@@ -1987,40 +1988,8 @@ mod table_tests {
     #[golden_test(600, 260)]
     fn table_without_width_hints() -> Element<'_, RenderMessage> {
         let ctx = ctx(600.0);
-        let cell = |text: &str, is_header: bool| TableCell {
-            text: text.to_string(),
-            spans: Vec::new(),
-            is_header,
-        };
         let block = ContentBlock::Table {
-            rows: vec![
-                vec![
-                    cell("Name", true),
-                    cell("Value", true),
-                    cell("Description", true),
-                ],
-                vec![
-                    cell("alpha", false),
-                    cell("120", false),
-                    cell("a short description", false),
-                ],
-                vec![
-                    cell("beta", false),
-                    cell("240", false),
-                    cell(
-                        "a description long enough to wrap over more than one line in its column",
-                        false,
-                    ),
-                ],
-                vec![
-                    cell("gamma", false),
-                    cell("360", false),
-                    cell(
-                        "another description that also wraps over more than one line",
-                        false,
-                    ),
-                ],
-            ],
+            rows: table_rows(),
             columns: vec![ColumnHint::Auto; 3],
         };
         ctx.render_block(&block, BlockHighlight::None)
