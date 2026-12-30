@@ -1981,4 +1981,48 @@ mod table_tests {
         };
         ctx.render_block(&block, BlockHighlight::None)
     }
+
+    /// The same table with no width hints: every column is sized to its
+    /// content, so the unhinted text column takes most of the width.
+    #[golden_test(600, 260)]
+    fn table_without_width_hints() -> Element<'_, RenderMessage> {
+        let ctx = ctx(600.0);
+        let cell = |text: &str, is_header: bool| TableCell {
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_header,
+        };
+        let block = ContentBlock::Table {
+            rows: vec![
+                vec![
+                    cell("Name", true),
+                    cell("Value", true),
+                    cell("Description", true),
+                ],
+                vec![
+                    cell("alpha", false),
+                    cell("120", false),
+                    cell("a short description", false),
+                ],
+                vec![
+                    cell("beta", false),
+                    cell("240", false),
+                    cell(
+                        "a description long enough to wrap over more than one line in its column",
+                        false,
+                    ),
+                ],
+                vec![
+                    cell("gamma", false),
+                    cell("360", false),
+                    cell(
+                        "another description that also wraps over more than one line",
+                        false,
+                    ),
+                ],
+            ],
+            columns: vec![ColumnHint::Auto; 3],
+        };
+        ctx.render_block(&block, BlockHighlight::None)
+    }
 }
