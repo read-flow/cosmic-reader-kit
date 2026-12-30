@@ -1866,6 +1866,7 @@ mod table_tests {
     use cosmic::iced::Size;
     use cosmic::iced::advanced::widget::Id;
     use cosmic::iced::advanced::widget::Operation;
+    use cosmic_golden::golden_test;
 
     use super::*;
 
@@ -1895,11 +1896,11 @@ mod table_tests {
         op.0
     }
 
-    fn ctx() -> RenderContext<'static> {
+    fn ctx(content_width: f32) -> RenderContext<'static> {
         RenderContext {
             justify_paragraphs: false,
             font_size: 16.0,
-            content_width: 400.0,
+            content_width,
             fonts: FontSettings::default(),
             max_image_height: 200.0,
             copy_code_label: String::new,
@@ -1920,7 +1921,7 @@ mod table_tests {
 
     #[test]
     fn cells_are_drawn_at_their_widths() {
-        let ctx = ctx();
+        let ctx = ctx(400.0);
         let row = vec![cell("a"), cell("bb")];
         let widths = [100.0, 300.0];
         let element = render_table_row(&row, TableDivider::Light, &widths, &ctx);
@@ -1931,5 +1932,53 @@ mod table_tests {
                 "a cell should be laid out {expected}px wide, got {laid:?}"
             );
         }
+    }
+
+    /// A table whose columns ask for different widths: a pixel hint, a
+    /// percent hint and an unhinted column of long text.
+    #[golden_test(600, 300)]
+    fn table_with_width_hints() -> Element<'_, RenderMessage> {
+        let ctx = ctx(600.0);
+        let cell = |text: &str, is_header: bool| TableCell {
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_header,
+        };
+        let block = ContentBlock::Table {
+            rows: vec![
+                vec![
+                    cell("Name", true),
+                    cell("Value", true),
+                    cell("Description", true),
+                ],
+                vec![
+                    cell("alpha", false),
+                    cell("120", false),
+                    cell("a short description", false),
+                ],
+                vec![
+                    cell("beta", false),
+                    cell("240", false),
+                    cell(
+                        "a description long enough to wrap over more than one line in its column",
+                        false,
+                    ),
+                ],
+                vec![
+                    cell("gamma", false),
+                    cell("360", false),
+                    cell(
+                        "another description that also wraps over more than one line",
+                        false,
+                    ),
+                ],
+            ],
+            columns: vec![
+                ColumnHint::Pixels(120.0),
+                ColumnHint::Percent(40.0),
+                ColumnHint::Auto,
+            ],
+        };
+        ctx.render_block(&block, BlockHighlight::None)
     }
 }

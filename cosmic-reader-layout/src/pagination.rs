@@ -1438,6 +1438,10 @@ fn first_part_fits(
 
 #[cfg(test)]
 mod tests {
+    use cosmic::iced::Rectangle;
+    use cosmic::iced::advanced::widget::Id;
+    use cosmic::iced::advanced::widget::Operation;
+
     use super::*;
     use crate::content::ColumnHint;
 
@@ -1953,5 +1957,132 @@ mod tests {
             expected,
             "the table should split where the drawn rows stop fitting"
         );
+    }
+
+    /// The widths of every container in `element`'s layout narrower than
+    /// `width`: the table cells, without the full-width wrappers and
+    /// dividers around them.
+    fn cell_widths(element: Element<'_, RenderMessage>, width: f32) -> Vec<f32> {
+        struct Narrow {
+            limit: f32,
+            found: Vec<f32>,
+        }
+
+        impl Operation<()> for Narrow {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+                operate(self);
+            }
+
+            fn container(&mut self, _id: Option<&Id>, bounds: Rectangle) {
+                if bounds.width < self.limit {
+                    self.found.push(bounds.width);
+                }
+            }
+        }
+
+        let mut renderer = crate::measure::headless_renderer();
+        let mut op = Narrow {
+            limit: width - 1.0,
+            found: Vec::new(),
+        };
+        crate::measure::lay_out(
+            &mut renderer,
+            cosmic::widget::container(element).width(width).into(),
+            cosmic::iced::Size::new(width, f32::INFINITY),
+            &mut op,
+        );
+        op.found
+    }
+
+    #[test]
+    fn table_column_widths_are_identical_across_pages() {
+        let content_width = 400.0;
+        let page_height = 130.0;
+        let ctx = RenderContext {
+            justify_paragraphs: false,
+            font_size: 16.0,
+            content_width,
+            fonts: FontSettings::default(),
+            max_image_height: page_height,
+            copy_code_label: String::new,
+            open_image_label: || "Open image".into(),
+            open_link_label: || "Open link".into(),
+            image_handles: Box::leak(Default::default()),
+            inline_image_handles: Box::leak(Default::default()),
+        };
+        let cell = |text: &str| TableCell {
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_header: false,
+        };
+        // Eight rows of wrapping text: too tall for one page, so the table
+        // spans more than one.
+        let rows: Vec<Vec<TableCell>> = (0..8)
+            .map(|index| {
+                vec![
+                    cell(&format!("row {index}")),
+                    cell("text wide enough to wrap over more than one line"),
+                    cell("a third column"),
+                ]
+            })
+            .collect();
+        let columns = vec![
+            ColumnHint::Pixels(80.0),
+            ColumnHint::Percent(40.0),
+            ColumnHint::Auto,
+        ];
+        let block = ContentBlock::Table {
+            rows: rows.clone(),
+            columns: columns.clone(),
+        };
+        let blocks = [block];
+
+        let mut measurer = BlockMeasurer::default();
+        let expected = column_widths(&columns, &rows, content_width, &ctx, &mut measurer);
+        let layout = paginate_blocks(
+            &blocks,
+            page_height,
+            content_width,
+            0.0,
+            &ctx,
+            &mut measurer,
+        );
+        assert!(
+            layout.pages.len() >= 2,
+            "the table should span more than one page, got {}",
+            layout.pages.len()
+        );
+
+        // Every page draws the table's rows at the same column widths: a page
+        // that sized its own part's rows alone would give the table different
+        // columns on different pages.
+        let count = columns.len();
+        for (page_index, page) in layout.pages.iter().enumerate() {
+            let part = render_block_part(
+                &ctx,
+                &blocks[0],
+                page.start_cut,
+                page.end_cut,
+                BlockHighlight::None,
+            );
+            let widths = cell_widths(part, content_width);
+            assert!(
+                !widths.is_empty(),
+                "page {page_index} should draw table cells"
+            );
+            assert_eq!(
+                widths.len() % count,
+                0,
+                "page {page_index} should draw every column of every row: {widths:?}"
+            );
+            for chunk in widths.chunks(count) {
+                for (actual, &want) in chunk.iter().zip(&expected) {
+                    assert!(
+                        (actual - want).abs() < 0.5,
+                        "page {page_index} drew a cell {actual}px wide, expected {want}px"
+                    );
+                }
+            }
+        }
     }
 }

@@ -1012,6 +1012,7 @@ version = "0.3.0"
 dependencies = [
  "assert4rs",
  "base64 0.23.1",
+ "cosmic-golden",
  "cosmic-text",
  "futures",
  "html5ever",
