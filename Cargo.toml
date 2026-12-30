@@ -19,7 +19,7 @@ futures = { version = "0.3.34", default-features = false, features = ["std", "as
 html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false }
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git" }
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 regex = { version = "1.13.2", default-features = false }
 rstest = "0.29.1"
 
