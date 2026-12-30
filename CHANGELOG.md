@@ -10,6 +10,10 @@ All notable changes to this repository are documented here. Format follows
 - **Breaking:** `ContentBlock::Table` carries a `columns` field with the width each column asks for, and `RenderContext` has a `content_width` field. Matches of `ContentBlock::Table` that bind only `rows` need `..`.
 - Tables size their columns to their content instead of giving every column an equal share, and honour the width hints their markup carries: `width` attributes on cells, `<col>` and `<colgroup>`. A table wider than the page shrinks its columns to fit rather than overflowing.
 
+### Fixed
+
+- Tables with a row-label column (`<th>` cells down a column) keep the heavy divider that marks the header/body boundary. Previously any row containing a header cell counted as a header row, so the heavy line was skipped when body rows carried labels.
+
 ## [0.3.0] - 2026-12-30
 
 ### Changed

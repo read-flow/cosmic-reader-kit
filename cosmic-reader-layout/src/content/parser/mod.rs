@@ -1376,6 +1376,29 @@ mod tests {
     }
 
     #[test]
+    fn parses_a_header_column_as_header_cells() {
+        let blocks = parse(
+            "<table>\
+               <tr><th scope=\"row\">a</th><td>1</td></tr>\
+               <tr><th scope=\"row\">b</th><td>2</td></tr>\
+             </table>",
+        );
+        Assert::that(&blocks).has_length(1);
+        match &blocks[0] {
+            ContentBlock::Table { rows, .. } => {
+                Assert::that(rows).has_length(2);
+                // The label down the column is a header cell; the body
+                // cell beside it is not.
+                assert!(rows[0][0].is_header);
+                assert!(!rows[0][1].is_header);
+                assert!(rows[1][0].is_header);
+                assert!(!rows[1][1].is_header);
+            }
+            other => panic!("expected Table, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn parses_simple_table() {
         let blocks = parse(
             "<table>\

@@ -951,9 +951,19 @@ pub struct TableRowPart {
     pub divider: TableDivider,
 }
 
-/// Whether table row `row` is drawn as a header row: one with a header cell.
+/// Whether any cell of `row` is a header cell.
 fn is_table_header_row(row: &[TableCell]) -> bool {
     row.iter().any(|cell| cell.is_header)
+}
+
+/// Whether `row` is one of the table's header rows: it has a header cell and
+/// no body content, such as a corner cell beside the headers. A row carrying
+/// a row label beside body content is a body row, not one of these.
+fn is_header_row(row: &[TableCell]) -> bool {
+    is_table_header_row(row)
+        && row
+            .iter()
+            .all(|cell| cell.is_header || cell.text.trim().is_empty())
 }
 
 /// Number of header rows at the start of table `rows`, the rows a part
@@ -962,14 +972,7 @@ fn is_table_header_row(row: &[TableCell]) -> bool {
 /// starting with a header cell (a row label) is not one of them, although it
 /// is drawn as a header row.
 pub fn table_header_rows(rows: &[Vec<TableCell>]) -> usize {
-    rows.iter()
-        .take_while(|row| {
-            is_table_header_row(row)
-                && row
-                    .iter()
-                    .all(|cell| cell.is_header || cell.text.trim().is_empty())
-        })
-        .count()
+    rows.iter().take_while(|row| is_header_row(row)).count()
 }
 
 /// The rows the part of table `rows` from `from` up to `to` (`None`: to its
@@ -994,7 +997,7 @@ pub fn table_part_rows(
     (0..repeated)
         .chain(start..end)
         .map(|index| {
-            let is_header = is_table_header_row(&rows[index]);
+            let is_header = is_header_row(&rows[index]);
             let divider = if seen_header && !is_header && !heavy_drawn {
                 heavy_drawn = true;
                 TableDivider::Heavy
@@ -1862,6 +1865,7 @@ mod justification_tests {
 
 #[cfg(test)]
 mod table_tests {
+    use assert4rs::Assert;
     use cosmic::iced::Rectangle;
     use cosmic::iced::Size;
     use cosmic::iced::advanced::widget::Id;
@@ -1965,6 +1969,56 @@ mod table_tests {
                 "a cell should be laid out {expected}px wide, got {laid:?}"
             );
         }
+    }
+
+    /// The dividers drawn above `rows`'s rows, in order.
+    fn dividers(rows: &[Vec<TableCell>]) -> Vec<TableDivider> {
+        table_part_rows(rows, BlockCut::default(), None)
+            .iter()
+            .map(|part| part.divider)
+            .collect()
+    }
+
+    #[test]
+    fn heavy_divider_marks_the_body_after_row_labels() {
+        // A row label is a header cell in a body row: the heavy divider
+        // still marks the header/body boundary above it.
+        let rows = vec![
+            vec![cell("", true), cell("Value", true)],
+            vec![cell("a", true), cell("1", false)],
+            vec![cell("b", true), cell("2", false)],
+        ];
+        let drawn = dividers(&rows);
+        Assert::that(drawn[1]).is(TableDivider::Heavy);
+
+        // A table whose only header cells are row labels has no header/body
+        // boundary: every divider is light.
+        let rows = vec![
+            vec![cell("a", true), cell("1", false)],
+            vec![cell("b", true), cell("2", false)],
+        ];
+        let drawn = dividers(&rows);
+        assert!(
+            drawn.iter().all(|d| *d == TableDivider::Light),
+            "a header column alone should draw no heavy divider: {drawn:?}"
+        );
+    }
+
+    #[test]
+    fn row_labels_do_not_count_as_header_rows() {
+        // Row labels are not the table's repeating header rows: a part
+        // continuing the table repeats only leading all-header rows.
+        let labels_only = vec![
+            vec![cell("a", true), cell("1", false)],
+            vec![cell("b", true), cell("2", false)],
+        ];
+        Assert::that(table_header_rows(&labels_only)).is(0);
+
+        let with_thead = vec![
+            vec![cell("", true), cell("Value", true)],
+            vec![cell("a", true), cell("1", false)],
+        ];
+        Assert::that(table_header_rows(&with_thead)).is(1);
     }
 
     /// A table whose columns ask for different widths: a pixel hint, a
