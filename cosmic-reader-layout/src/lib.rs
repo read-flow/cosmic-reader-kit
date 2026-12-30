@@ -88,7 +88,7 @@ pub fn collect_inline_image_handles(blocks: &[ContentBlock]) -> InlineImageHandl
                         spans(&item.spans, handles);
                     }
                 }
-                ContentBlock::Table { rows } => {
+                ContentBlock::Table { rows, .. } => {
                     for cell in rows.iter().flatten() {
                         spans(&cell.spans, handles);
                     }

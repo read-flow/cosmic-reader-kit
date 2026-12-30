@@ -354,7 +354,7 @@ fn block_height_up_to(
     if bounded {
         let twice = 2.0 * limit;
         let end = match block {
-            ContentBlock::Table { rows } => split_table(
+            ContentBlock::Table { rows, .. } => split_table(
                 ctx,
                 measurer,
                 rows,
@@ -407,7 +407,7 @@ pub fn render_block_part<'a>(
     if render::container_children(block).is_some() {
         return render::apply_highlight(ctx.render_partial_container(block, from, to), highlight);
     }
-    if let ContentBlock::Table { rows } = block {
+    if let ContentBlock::Table { rows, .. } = block {
         return render::apply_highlight(render::render_table_rows(rows, from, to, ctx), highlight);
     }
     let end = to.map_or(usize::MAX, |cut| cut.char_offset);
@@ -1215,7 +1215,7 @@ pub fn paginate_blocks(
         }
         // Block doesn't fit — try to place its top part on the current page.
         let available = (page_height - accumulated - spacing).max(0.0);
-        let cut = if let ContentBlock::Table { rows } = block {
+        let cut = if let ContentBlock::Table { rows, .. } = block {
             let repeat_header = if from == BlockCut::default() {
                 table_repeats_header(ctx, measurer, rows, page_width, page_height)
             } else {
@@ -1402,7 +1402,7 @@ fn first_part_fits(
         return false;
     }
     match block {
-        ContentBlock::Table { rows } => {
+        ContentBlock::Table { rows, .. } => {
             let repeat_header = table_repeats_header(ctx, measurer, rows, page_width, page_height);
             split_table(
                 ctx,

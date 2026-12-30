@@ -664,7 +664,7 @@ fn resolve_images<F>(
                     resolve_spans(&mut item.spans, pending, resolve_image);
                 }
             }
-            ContentBlock::Table { rows } => {
+            ContentBlock::Table { rows, .. } => {
                 for cell in rows.iter_mut().flatten() {
                     resolve_spans(&mut cell.spans, pending, resolve_image);
                 }
@@ -751,6 +751,7 @@ fn resolve_images<F>(
 #[cfg(test)]
 mod tests {
     use assert4rs::Assert;
+    use rstest::rstest;
 
     use super::util::normalize_html_whitespace;
     use super::util::parse_css_color;
@@ -758,6 +759,7 @@ mod tests {
     use super::util::parse_inline_style;
     use super::*;
     use crate::TextAlign;
+    use crate::content::block::ColumnHint;
 
     #[test]
     fn html_images_remain_inline_in_all_text_containers() {
@@ -806,7 +808,7 @@ mod tests {
             2
         );
         let rows = match &blocks[3] {
-            ContentBlock::Table { rows } => rows,
+            ContentBlock::Table { rows, .. } => rows,
             other => panic!("{other:?}"),
         };
         let image = rows[0][0]
@@ -1383,7 +1385,7 @@ mod tests {
         );
         Assert::that(&blocks).has_length(1);
         match &blocks[0] {
-            ContentBlock::Table { rows } => {
+            ContentBlock::Table { rows, .. } => {
                 Assert::that(rows).has_length(2);
                 Assert::that(&rows[0]).has_length(2);
                 assert!(rows[0][0].is_header);
@@ -1399,13 +1401,45 @@ mod tests {
         };
     }
 
+    #[rstest]
+    #[case(
+        "<table><col width=\"120\"><col><tr><td>a</td><td>b</td></tr></table>",
+        2
+    )]
+    #[case(
+        "<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td></tr></table>",
+        3
+    )]
+    fn table_columns_follow_the_widest_row(#[case] html: &str, #[case] expected: usize) {
+        let blocks = parse(html);
+        match &blocks[0] {
+            ContentBlock::Table { columns, .. } => Assert::that(columns).has_length(expected),
+            other => panic!("expected Table, got {other:?}"),
+        };
+    }
+
+    #[test]
+    fn parses_table_column_hints() {
+        let blocks = parse(
+            "<table><colgroup><col width=\"120\"><col></colgroup>\
+             <tr><td>Name</td><th width=\"30%\">Value</th></tr>\
+             <tr><td>42</td><td>text</td></tr></table>",
+        );
+        match &blocks[0] {
+            ContentBlock::Table { columns, .. } => {
+                Assert::that(columns).is(&[ColumnHint::Pixels(120.0), ColumnHint::Percent(30.0)]);
+            }
+            other => panic!("expected Table, got {other:?}"),
+        };
+    }
+
     #[test]
     fn parses_table_without_thead() {
         let blocks =
             parse("<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>");
         Assert::that(&blocks).has_length(1);
         match &blocks[0] {
-            ContentBlock::Table { rows } => {
+            ContentBlock::Table { rows, .. } => {
                 Assert::that(rows).has_length(2);
                 Assert::that(rows[0][0].text.clone()).is("A");
                 Assert::that(rows[0][1].text.clone()).is("B");
@@ -1420,7 +1454,7 @@ mod tests {
         let blocks = parse("<table><tr><td>plain</td><td><strong>bold</strong></td></tr></table>");
         Assert::that(&blocks).has_length(1);
         match &blocks[0] {
-            ContentBlock::Table { rows } => {
+            ContentBlock::Table { rows, .. } => {
                 Assert::that(&rows[0]).has_length(2);
                 Assert::that(rows[0][0].text.clone()).is("plain");
                 Assert::that(rows[0][1].text.clone()).is("bold");
@@ -1437,7 +1471,7 @@ mod tests {
         let blocks = parse("<table><tr><td><p>Cell content</p></td></tr></table>");
         Assert::that(&blocks).has_length(1);
         match &blocks[0] {
-            ContentBlock::Table { rows } => {
+            ContentBlock::Table { rows, .. } => {
                 Assert::that(&rows[0]).has_length(1);
                 Assert::that(rows[0][0].text.clone()).is("Cell content");
             }

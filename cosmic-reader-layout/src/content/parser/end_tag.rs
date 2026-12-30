@@ -556,7 +556,19 @@ pub(super) fn handle_end_tag(state: &mut SinkState, tag_name: &str, entry: Stack
         }
         "table" => {
             if !entry.table_rows.is_empty() {
+                let widest = entry
+                    .table_rows
+                    .iter()
+                    .map(|row| row.len())
+                    .max()
+                    .unwrap_or(0);
                 Some(ContentBlock::Table {
+                    columns: crate::content::parser::column_hints::resolve_column_hints(
+                        &entry.table_cols,
+                        &entry.table_col_groups,
+                        entry.first_row_hints.as_deref().unwrap_or(&[]),
+                        widest,
+                    ),
                     rows: entry.table_rows,
                 })
             } else {

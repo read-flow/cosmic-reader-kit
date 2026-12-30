@@ -3,6 +3,12 @@
 All notable changes to this repository are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** `ContentBlock::Table` carries a `columns` field with the width each column asks for, and `RenderContext` has a `content_width` field. Matches of `ContentBlock::Table` that bind only `rows` need `..`.
+
 ## [0.3.0] - 2026-12-30
 
 ### Changed

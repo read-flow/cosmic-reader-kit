@@ -717,7 +717,7 @@ impl<'a> RenderContext<'a> {
                     .on_press(RenderMessage::OpenImageViewer(BookImage::Svg(handle)))
                     .into()
             }
-            ContentBlock::Table { rows } => {
+            ContentBlock::Table { rows, .. } => {
                 render_table_rows(rows, BlockCut::default(), None, self)
             }
             ContentBlock::HorizontalRule => widget::divider::horizontal::default().into(),

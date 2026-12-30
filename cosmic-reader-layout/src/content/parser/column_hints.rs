@@ -32,7 +32,7 @@ pub(super) fn column_span(attrs: &[html5ever::Attribute]) -> usize {
 /// A `<col>` or `<colgroup>` element: the columns it covers and the width it
 /// asks for, if any.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ColumnDef {
+pub(crate) struct ColumnDef {
     pub(super) span: usize,
     pub(super) hint: Option<ColumnHint>,
 }
@@ -54,7 +54,7 @@ pub(super) fn parse_column_hint(value: &str) -> ColumnHint {
 
 /// The width each column of a table asks for. A `<col>` hint wins over its
 /// `<colgroup>`, which wins over the first row's cell in that column.
-pub(super) fn resolve_column_hints(
+pub(crate) fn resolve_column_hints(
     cols: &[ColumnDef],
     groups: &[ColumnDef],
     first_row: &[Option<ColumnHint>],

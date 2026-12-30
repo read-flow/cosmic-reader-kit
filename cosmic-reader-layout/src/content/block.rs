@@ -143,6 +143,10 @@ pub enum ContentBlock {
     },
     Table {
         rows: Vec<Vec<TableCell>>,
+        /// The width each column asks for, one per column of the widest row.
+        /// Computed from the table's `col`, `colgroup` and first-row width
+        /// attributes at parse time.
+        columns: Vec<ColumnHint>,
     },
     HorizontalRule,
     /// A footnote body, identified by its HTML `id` attribute.
